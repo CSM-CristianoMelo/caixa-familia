@@ -30,6 +30,7 @@ const S = {
   lastPull: store.get("lastPull",null),
   session: store.get("session",null),
   nome: store.get("nome",""),
+  familia: store.get("familia",null), membro: true,
   online: null, syncing: false, tab: "lancar", filter: "todos"
 };
 function saveLocal(){ store.set("items",[...S.items.values()]); store.set("dirty",[...S.dirty]); store.set("lastPull",S.lastPull); }
@@ -211,6 +212,18 @@ async function sync(){
   if(!HAS_SYNC || !S.session || S.syncing) { renderSync(); return; }
   S.syncing = true; renderSync();
   try{
+    // 0) confere se este e-mail está liberado na família
+    try{
+      const rf = await api("/rest/v1/familia?select=email,admin&order=email");
+      S.familia = await rf.json(); store.set("familia",S.familia);
+      const eu = (S.session && S.session.user.email || "").toLowerCase();
+      S.membro = S.familia.some(f => f.email===eu);
+    }catch(e){ if(e && e.code==="http" && e.status===404){ S.familia=null; S.membro=true; } else throw e; }
+    if(!S.membro){
+      S.online = true;
+      showBanner("Seu e-mail ("+(S.session.user.email||"")+") ainda não foi liberado. Peça para alguém da família adicionar você em Ajustes → Família. Seus lançamentos ficam guardados aqui até lá.");
+      return;
+    }
     // 1) envia o que foi feito neste aparelho
     const ids = [...S.dirty];
     for(let i=0;i<ids.length;i+=200){
@@ -243,7 +256,7 @@ async function sync(){
         if(novo){ renderLists(); quick.refreshChips(); }
       }
     }
-    S.online = true; showBanner("");
+    S.online = true; showBanner(""); if(S.tab==="ajustes") renderAccount();
   }catch(e){
     S.online = false;
     if(e && e.code==="http"){
@@ -261,14 +274,39 @@ document.addEventListener("visibilitychange", () => { if(!document.hidden) sync(
 $("sync").onclick = () => sync();
 
 /* ============ Login ============ */
+let signupMode=false;
+function setMode(m){
+  signupMode=m;
+  $("lTitle").textContent = m ? "Primeiro acesso" : "Caixa da Família";
+  $("lSub").textContent = m ? "Use o e-mail que a família cadastrou no app e crie sua senha (mínimo 6 caracteres)." : "Entre com seu e-mail e senha.";
+  $("lSenha2Box").hidden = !m; $("lBtn").textContent = m ? "Criar senha e entrar" : "Entrar";
+  $("lMode").textContent = m ? "Já tenho senha. Entrar" : "Primeiro acesso? Criar minha senha";
+  $("lSenha").autocomplete = m ? "new-password" : "current-password"; $("lErr").hidden=true;
+}
+$("lMode").onclick = () => setMode(!signupMode);
 function showLogin(msg){ const le=store.get("lastEmail",""); if(le && !$("lEmail").value) $("lEmail").value=le; $("login").hidden=false; const e=$("lErr"); e.textContent=msg||""; e.hidden=!msg; }
 $("loginForm").addEventListener("submit", async e => {
   e.preventDefault();
   const email=$("lEmail").value.trim(), senha=$("lSenha").value, err=$("lErr"), btn=$("lBtn");
   err.hidden=true;
   if(!email || !senha){ err.textContent="Preencha e-mail e senha."; err.hidden=false; return; }
-  btn.disabled=true; btn.textContent="Entrando…";
+  if(signupMode && senha!==$("lSenha2").value){ err.textContent="As duas senhas não são iguais."; err.hidden=false; return; }
+  if(signupMode && senha.length<6){ err.textContent="A senha precisa ter pelo menos 6 caracteres."; err.hidden=false; return; }
+  const label = btn.textContent; btn.disabled=true; btn.textContent = signupMode ? "Criando…" : "Entrando…";
   try{
+    if(signupMode){
+      const rs = await fetch(API+"/auth/v1/signup",{method:"POST",headers:{apikey:KEY,"Content-Type":"application/json"},body:JSON.stringify({email,password:senha})});
+      let j={}; try{ j=await rs.json(); }catch(x){}
+      const m = String(j.msg||j.message||j.error_description||j.error_code||"").toLowerCase();
+      if(!rs.ok){
+        err.textContent = m.includes("already") ? "Esse e-mail já tem senha. Toque em “Já tenho senha. Entrar”."
+          : m.includes("signup") && m.includes("disabled") || m.includes("not allowed") ? "O cadastro está desligado no Supabase. Peça para o Cristiano ligar “Allow new users to sign up”."
+          : m.includes("password") ? "Senha fraca. Use pelo menos 6 caracteres."
+          : "Não foi possível criar a senha ("+rs.status+").";
+        err.hidden=false; return;
+      }
+      if(!j.access_token){ err.textContent="Conta criada, mas o Supabase pediu confirmação por e-mail. Abra o e-mail de confirmação e depois entre aqui, ou peça para o Cristiano desligar “Confirm email”."; err.hidden=false; setMode(false); return; }
+    }
     const r = await passwordLogin(email,senha);
     if(!r.ok){ err.textContent = r.status===400 ? "E-mail ou senha incorretos." : "Não foi possível entrar ("+r.status+")."; err.hidden=false; return; }
     if($("lKeep").checked) store.set("cred",{e:email,s:senha}); else store.del("cred");
@@ -278,15 +316,15 @@ $("loginForm").addEventListener("submit", async e => {
     for(const d of S.items.values()) if(!d.autor){ d.autor=autorPadrao(); S.dirty.add(d.id); }
     saveLocal(); renderAccount(); sync();
   }catch(ex){ err.textContent="Sem internet. Conecte-se para entrar pela primeira vez."; err.hidden=false; }
-  finally{ btn.disabled=false; btn.textContent="Entrar"; }
+  finally{ btn.disabled=false; btn.textContent=label; if($("login").hidden){ setMode(false); $("lSenha2").value=""; } }
 });
 (function(){
   const b=$("logout"); let armed=false, t;
   b.onclick = () => {
     if(!armed){ armed=true; b.classList.add("armed"); b.textContent = S.dirty.size ? "Há "+S.dirty.size+" não enviados. Sair mesmo assim?" : "Confirmar saída"; t=setTimeout(()=>{armed=false;b.classList.remove("armed");b.textContent="Sair desta conta";},4000); return; }
     clearTimeout(t);
-    ["items","dirty","lastPull","listsDirty","cred"].forEach(store.del);
-    S.items=new Map(); S.dirty=new Set(); S.lastPull=null;
+    ["items","dirty","lastPull","listsDirty","cred","familia"].forEach(store.del);
+    S.items=new Map(); S.dirty=new Set(); S.lastPull=null; S.familia=null; S.membro=true;
     endSession(""); render(); armed=false; b.classList.remove("armed"); b.textContent="Sair desta conta";
   };
 })();
@@ -388,7 +426,40 @@ function renderAccount(){
   $("contaInfo").textContent = !HAS_SYNC ? "Sincronização ainda não configurada: os dados ficam só neste aparelho."
     : S.session ? "Conectado como "+(S.session.user.email||"")+"." : "";
   $("logout").hidden = !(HAS_SYNC && S.session);
+  renderFamilia();
 }
+function renderFamilia(){
+  const card=$("famCard"); const fam=S.familia;
+  card.hidden = !(HAS_SYNC && S.session && Array.isArray(fam) && S.membro);
+  if(card.hidden) return;
+  const eu=(S.session.user.email||"").toLowerCase(); const souAdmin = fam.some(f=>f.email===eu && f.admin);
+  const box=$("famList"); box.innerHTML="";
+  const wrap=document.createElement("div"); wrap.className="listedit";
+  fam.forEach(f => {
+    const c=document.createElement("span"); c.className="chip"; const t=document.createElement("span"); t.textContent=f.email+(f.admin?" (admin)":"")+(f.email===eu?" · você":""); c.appendChild(t);
+    if(souAdmin && f.email!==eu){
+      const x=document.createElement("button"); x.type="button"; x.textContent="×"; x.setAttribute("aria-label","Remover "+f.email);
+      let armed=false; x.onclick=async()=>{ if(!armed){ armed=true; t.textContent="Remover "+f.email+"? Toque no × de novo"; setTimeout(()=>{armed=false;renderFamilia();},3500); return; }
+        try{ await api("/rest/v1/familia?email=eq."+encodeURIComponent(f.email),{method:"DELETE"}); S.familia=S.familia.filter(z=>z.email!==f.email); store.set("familia",S.familia); toast("Removido da família"); }catch(e){ toast("Sem internet. Tente de novo."); }
+        renderFamilia(); };
+      c.appendChild(x);
+    }
+    wrap.appendChild(c);
+  });
+  box.appendChild(wrap);
+  $("famAdmin").hidden = !souAdmin;
+  const ref=(API.match(/^https:\/\/([a-z0-9]+)\.supabase\.co/)||[])[1];
+  $("famPainel").href = ref ? "https://supabase.com/dashboard/project/"+ref+"/auth/users" : "https://supabase.com/dashboard";
+}
+async function addFamilia(){
+  const v=$("famNew").value.trim().toLowerCase(); if(!v) return;
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)){ toast("E-mail inválido"); return; }
+  if((S.familia||[]).some(f=>f.email===v)){ toast("Já está na família"); return; }
+  try{ await api("/rest/v1/familia",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify([{email:v,admin:false}])});
+    S.familia=(S.familia||[]).concat({email:v,admin:false}).sort((a,b)=>a.email.localeCompare(b.email)); store.set("familia",S.familia); $("famNew").value=""; toast("Adicionado. Avise a pessoa para fazer o primeiro acesso."); renderFamilia(); }
+  catch(e){ toast(e && e.code==="http" ? "Não foi possível adicionar ("+e.status+")" : "Sem internet. Tente de novo."); }
+}
+$("famAdd").onclick=addFamilia; $("famNew").addEventListener("keydown",e=>{ if(e.key==="Enter") addFamilia(); });
 $("nome").addEventListener("change", () => { S.nome=$("nome").value.trim(); store.set("nome",S.nome); toast("Nome salvo"); });
 
 document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => {
