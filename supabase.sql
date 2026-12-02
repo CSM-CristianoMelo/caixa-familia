@@ -43,3 +43,7 @@ drop policy if exists familia_despesas on public.despesas;
 create policy familia_despesas on public.despesas for all to authenticated using (true) with check (true);
 drop policy if exists familia_config on public.config;
 create policy familia_config on public.config for all to authenticated using (true) with check (true);
+
+-- Permissões para usuários com login (projetos novos do Supabase não liberam tabelas novas automaticamente).
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.despesas, public.config to authenticated;
