@@ -163,10 +163,30 @@ function setSession(j){
 function endSession(msg){
   S.session=null; store.del("session"); showLogin(msg);
 }
-async function refreshToken(){
+// Login salvo neste aparelho: se a sessão cair, entra de novo sozinho.
+async function passwordLogin(email,senha){
+  const r = await fetch(API+"/auth/v1/token?grant_type=password",{method:"POST",headers:{apikey:KEY,"Content-Type":"application/json"},body:JSON.stringify({email,password:senha})});
+  if(r.ok){ setSession(await r.json()); return {ok:true}; }
+  return {ok:false, status:r.status};
+}
+async function silentLogin(){
+  const c = store.get("cred",null); if(!c) return false;
+  try{ const r = await passwordLogin(c.e,c.s); if(r.ok){ $("login").hidden=true; return true; } if(r.status===400) store.del("cred"); }catch(e){}
+  return false;
+}
+let refreshing=null;
+function refreshToken(){
+  if(!refreshing) refreshing = doRefresh().finally(()=>{ refreshing=null; });
+  return refreshing;
+}
+async function doRefresh(){
   const r = await fetch(API+"/auth/v1/token?grant_type=refresh_token",{method:"POST",headers:{apikey:KEY,"Content-Type":"application/json"},body:JSON.stringify({refresh_token:S.session.refresh_token})});
   if(r.ok){ setSession(await r.json()); return true; }
-  if(r.status===400 || r.status===401 || r.status===403){ endSession("Sua sessão expirou. Entre de novo."); throw {code:"auth"}; }
+  if(r.status===400 || r.status===401 || r.status===403){
+    if(await silentLogin()) return true;
+    endSession("Sua sessão expirou. Entre de novo; seus lançamentos continuam guardados neste aparelho.");
+    throw {code:"auth"};
+  }
   throw {code:"http", status:r.status};
 }
 async function api(path,opts,retry){
@@ -241,7 +261,7 @@ document.addEventListener("visibilitychange", () => { if(!document.hidden) sync(
 $("sync").onclick = () => sync();
 
 /* ============ Login ============ */
-function showLogin(msg){ $("login").hidden=false; const e=$("lErr"); e.textContent=msg||""; e.hidden=!msg; }
+function showLogin(msg){ const le=store.get("lastEmail",""); if(le && !$("lEmail").value) $("lEmail").value=le; $("login").hidden=false; const e=$("lErr"); e.textContent=msg||""; e.hidden=!msg; }
 $("loginForm").addEventListener("submit", async e => {
   e.preventDefault();
   const email=$("lEmail").value.trim(), senha=$("lSenha").value, err=$("lErr"), btn=$("lBtn");
@@ -249,9 +269,11 @@ $("loginForm").addEventListener("submit", async e => {
   if(!email || !senha){ err.textContent="Preencha e-mail e senha."; err.hidden=false; return; }
   btn.disabled=true; btn.textContent="Entrando…";
   try{
-    const r = await fetch(API+"/auth/v1/token?grant_type=password",{method:"POST",headers:{apikey:KEY,"Content-Type":"application/json"},body:JSON.stringify({email,password:senha})});
+    const r = await passwordLogin(email,senha);
     if(!r.ok){ err.textContent = r.status===400 ? "E-mail ou senha incorretos." : "Não foi possível entrar ("+r.status+")."; err.hidden=false; return; }
-    setSession(await r.json()); $("login").hidden=true; $("lSenha").value="";
+    if($("lKeep").checked) store.set("cred",{e:email,s:senha}); else store.del("cred");
+    store.set("lastEmail",email);
+    $("login").hidden=true; $("lSenha").value="";
     // lançamentos feitos antes do login ficam com o nome de quem entrou
     for(const d of S.items.values()) if(!d.autor){ d.autor=autorPadrao(); S.dirty.add(d.id); }
     saveLocal(); renderAccount(); sync();
@@ -263,7 +285,7 @@ $("loginForm").addEventListener("submit", async e => {
   b.onclick = () => {
     if(!armed){ armed=true; b.classList.add("armed"); b.textContent = S.dirty.size ? "Há "+S.dirty.size+" não enviados. Sair mesmo assim?" : "Confirmar saída"; t=setTimeout(()=>{armed=false;b.classList.remove("armed");b.textContent="Sair desta conta";},4000); return; }
     clearTimeout(t);
-    ["items","dirty","lastPull","listsDirty"].forEach(store.del);
+    ["items","dirty","lastPull","listsDirty","cred"].forEach(store.del);
     S.items=new Map(); S.dirty=new Set(); S.lastPull=null;
     endSession(""); render(); armed=false; b.classList.remove("armed"); b.textContent="Sair desta conta";
   };
@@ -409,8 +431,8 @@ $("exportBtn").onclick = async () => {
 if("serviceWorker" in navigator){ window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(()=>{})); }
 renderLists(); renderAccount(); render();
 if(HAS_SYNC){
-  if(!S.session) showLogin("");
-  else sync();
+  if(S.session) sync();
+  else silentLogin().then(ok => { if(ok){ renderAccount(); sync(); } else showLogin(""); });
 }else{
   showBanner("Sincronização ainda não configurada: por enquanto os lançamentos ficam só neste aparelho.");
 }
