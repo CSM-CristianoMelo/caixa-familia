@@ -1,0 +1,417 @@
+(function(){
+"use strict";
+/* ============ Configuração ============ */
+const CFG = window.CAIXA_CONFIG || {};
+const API = (CFG.supabaseUrl || "").replace(/\/+$/, "");
+const KEY = CFG.supabaseKey || "";
+const HAS_SYNC = !!(API && KEY);
+const DEFAULT_CATS = ["Mercado","Restaurante/Lanche","Transporte","Combustível","Casa","Contas","Saúde/Farmácia","Educação","Lazer","Vestuário","Pets","Outros"];
+const DEFAULT_METS = ["Dinheiro (caixa)","Pix","Débito","Crédito"];
+const COLORS = ["--c1","--c2","--c3","--c4","--c5","--c6","--c7","--c8","--c9"];
+const BRL = new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"});
+
+const $ = id => document.getElementById(id);
+const store = {
+  get(k,d){ try{ const v = localStorage.getItem("caixa:"+k); return v ? JSON.parse(v) : d; }catch(e){ return d; } },
+  set(k,v){ try{ localStorage.setItem("caixa:"+k, JSON.stringify(v)); }catch(e){ toast("Memória do aparelho cheia"); } },
+  del(k){ try{ localStorage.removeItem("caixa:"+k); }catch(e){} }
+};
+const pad = n => String(n).padStart(2,"0");
+const ymd = d => d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+const today = () => ymd(new Date());
+
+/* ============ Estado ============ */
+const S = {
+  month: today().slice(0,7),
+  items: new Map((store.get("items",[])).map(d => [d.id,d])),
+  dirty: new Set(store.get("dirty",[])),
+  lists: store.get("lists",{cats:DEFAULT_CATS,mets:DEFAULT_METS}),
+  listsDirty: store.get("listsDirty",false),
+  lastPull: store.get("lastPull",null),
+  session: store.get("session",null),
+  nome: store.get("nome",""),
+  online: null, syncing: false, tab: "lancar", filter: "todos"
+};
+function saveLocal(){ store.set("items",[...S.items.values()]); store.set("dirty",[...S.dirty]); store.set("lastPull",S.lastPull); }
+
+/* ============ Utilidades ============ */
+function centsFrom(str){
+  if(str==null) return null; let s = String(str).trim().replace(/[R$\s]/g,""); if(!s) return null;
+  if(s.includes(",")) s = s.replace(/\./g,"").replace(",",".");
+  else if((s.match(/\./g)||[]).length>1) s = s.replace(/\./g,"");
+  const n = Number(s); if(!isFinite(n) || n<0) return null; return Math.round(n*100);
+}
+const centsToInput = c => c==null ? "" : (c/100).toFixed(2).replace(".",",");
+const money = c => BRL.format((c||0)/100);
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+const isIncomplete = d => d.valor==null || !d.categoria || !d.metodo;
+const monthRange = m => { const [y,mo] = m.split("-").map(Number); const last = new Date(y,mo,0).getDate(); return {start:m+"-01", end:m+"-"+pad(last), days:last}; };
+const monthName = m => { const [y,mo] = m.split("-").map(Number); const s = new Date(y,mo-1,1).toLocaleDateString("pt-BR",{month:"long",year:"numeric"}); return s.charAt(0).toUpperCase()+s.slice(1); };
+const shiftMonth = (m,k) => { const [y,mo] = m.split("-").map(Number); const d = new Date(y,mo-1+k,1); return d.getFullYear()+"-"+pad(d.getMonth()+1); };
+function dayLabel(s){
+  if(s===today()) return "Hoje";
+  const o = new Date(); o.setDate(o.getDate()-1); if(s===ymd(o)) return "Ontem";
+  const [y,m,d] = s.split("-").map(Number);
+  const t = new Date(y,m-1,d).toLocaleDateString("pt-BR",{weekday:"short",day:"2-digit",month:"short"});
+  return t.charAt(0).toUpperCase()+t.slice(1);
+}
+function items(){
+  const {start,end} = monthRange(S.month);
+  return [...S.items.values()].filter(d => !d.excluido && d.data>=start && d.data<=end)
+    .sort((a,b) => b.data.localeCompare(a.data) || (b.criadoEm||0)-(a.criadoEm||0));
+}
+let toastT; function toast(msg){ const t=$("toast"); t.textContent=msg; t.hidden=false; clearTimeout(toastT); toastT=setTimeout(()=>t.hidden=true,2200); }
+function showBanner(msg){ const b=$("banner"); b.textContent=msg||""; b.hidden=!msg; }
+function autorPadrao(){ return S.nome || (S.session && S.session.user && S.session.user.email ? S.session.user.email.split("@")[0] : ""); }
+
+/* ============ Gravação local ============ */
+function putLocal(doc){
+  doc.atualizadoLocal = Date.now();
+  S.items.set(doc.id, doc); S.dirty.add(doc.id); saveLocal(); render(); sync();
+}
+
+/* ============ Formulário ============ */
+function buildForm(host,opts){
+  host.innerHTML = "";
+  const f = document.createElement("form"); f.className="form"; f.noValidate=true; f.autocomplete="off";
+  const p = opts.prefix;
+  f.innerHTML = `
+   <div class="valor"><span>R$</span><input id="${p}valor" inputmode="decimal" placeholder="0,00" aria-label="Valor"></div>
+   <div class="field"><label for="${p}desc">Descrição</label><input id="${p}desc" placeholder="O que foi?" enterkeyhint="next"></div>
+   <div class="row2">
+     <div class="field"><label for="${p}local">Onde</label><input id="${p}local" placeholder="Loja, lugar" list="${p}locais" enterkeyhint="done"><datalist id="${p}locais"></datalist></div>
+     <div class="field"><label for="${p}data">Data</label><input id="${p}data" type="date"></div>
+   </div>
+   <div><span class="lbl">Categoria</span><div class="chips" id="${p}cats"></div></div>
+   <div><span class="lbl">Pagamento</span><div class="chips" id="${p}mets"></div></div>
+   <div class="err" id="${p}err" hidden></div>
+   <div class="actions" id="${p}acts"></div>`;
+  host.appendChild(f);
+  const el = k => f.querySelector("#"+p+k);
+  const sel = {cat:null, met:null};
+  function chips(box,list,key){
+    box.innerHTML = "";
+    const all = [...list]; if(sel[key] && !all.includes(sel[key])) all.push(sel[key]);
+    for(const name of all){
+      const b = document.createElement("button"); b.type="button"; b.className="chip"; b.textContent=name;
+      b.setAttribute("aria-pressed", String(sel[key]===name));
+      b.onclick = () => { sel[key] = sel[key]===name ? null : name; [...box.children].forEach(c => c.setAttribute("aria-pressed", String(c.textContent===sel[key]))); };
+      box.appendChild(b);
+    }
+  }
+  function fill(d){
+    d = d || {};
+    el("valor").value = centsToInput(d.valor); el("desc").value = d.descricao||""; el("local").value = d.local||""; el("data").value = d.data||today();
+    sel.cat = d.categoria||null; sel.met = d.metodo||null;
+    chips(el("cats"),S.lists.cats,"cat"); chips(el("mets"),S.lists.mets,"met");
+    const dl = el("locais"); dl.innerHTML = "";
+    const locais = new Map(); [...S.items.values()].forEach(i => { if(i.local && !i.excluido) locais.set(i.local,(locais.get(i.local)||0)+1); });
+    [...locais.entries()].sort((a,b)=>b[1]-a[1]).slice(0,50).forEach(([l]) => { const o=document.createElement("option"); o.value=l; dl.appendChild(o); });
+    el("err").hidden = true;
+  }
+  function refreshChips(){ chips(el("cats"),S.lists.cats,"cat"); chips(el("mets"),S.lists.mets,"met"); }
+  function read(){
+    const raw = el("valor").value.trim(); const valor = centsFrom(raw);
+    if(raw && valor==null) return {error:"Valor inválido. Use números, por exemplo 25,90."};
+    const d = {valor, descricao:el("desc").value.trim(), local:el("local").value.trim(), categoria:sel.cat||"", metodo:sel.met||"", data:el("data").value||today()};
+    if(d.valor==null && !d.descricao && !d.local && !d.categoria && !d.metodo) return {error:"Preencha pelo menos um campo para salvar."};
+    return {doc:d};
+  }
+  const acts = el("acts");
+  const save = document.createElement("button"); save.type="submit"; save.className="btn primary"; save.textContent=opts.saveLabel; acts.appendChild(save);
+  if(opts.onDelete){
+    const del = document.createElement("button"); del.type="button"; del.className="btn danger"; del.textContent="Excluir"; let armed=false, t;
+    del.onclick = () => {
+      if(!armed){ armed=true; del.classList.add("armed"); del.textContent="Confirmar exclusão"; t=setTimeout(()=>{armed=false;del.classList.remove("armed");del.textContent="Excluir";},3500); return; }
+      clearTimeout(t); armed=false; del.classList.remove("armed"); del.textContent="Excluir"; opts.onDelete();
+    };
+    acts.appendChild(del);
+  }
+  f.addEventListener("submit", e => { e.preventDefault(); const r = read(); if(r.error){ el("err").textContent=r.error; el("err").hidden=false; return; } opts.onSave(r.doc); });
+  return {fill, refreshChips, focus:()=>el("valor").focus(), dateValue:()=>el("data").value};
+}
+
+const quick = buildForm($("quickForm"),{prefix:"q", saveLabel:"Salvar despesa", onSave(d){
+  const id = newId(); const now = Date.now();
+  putLocal(Object.assign({id, criadoEm:now, autor:autorPadrao(), excluido:false}, d));
+  const keep = quick.dateValue(); quick.fill({data:keep});
+  toast(d.valor!=null ? "Salvo: "+money(d.valor) : "Salvo");
+  if(d.data.slice(0,7)!==S.month){ S.month=d.data.slice(0,7); render(); }
+  quick.focus();
+}});
+quick.fill();
+
+let editing = null;
+const editF = buildForm($("editForm"),{prefix:"e", saveLabel:"Salvar alterações", onSave(d){
+  const old = S.items.get(editing) || {};
+  putLocal(Object.assign({}, old, d, {id:editing})); closeSheet(); toast("Alterações salvas");
+}, onDelete(){
+  const old = S.items.get(editing); if(old) putLocal(Object.assign({}, old, {excluido:true}));
+  closeSheet(); toast("Despesa excluída");
+}});
+function openSheet(id){ const d=S.items.get(id); if(!d) return; editing=id; editF.fill(d); $("sheet").hidden=false; }
+function closeSheet(){ $("sheet").hidden=true; editing=null; }
+$("sheetClose").onclick = closeSheet;
+$("sheet").addEventListener("click", e => { if(e.target.id==="sheet") closeSheet(); });
+document.addEventListener("keydown", e => { if(e.key==="Escape" && !$("sheet").hidden) closeSheet(); });
+
+/* ============ Supabase (REST direto, sem biblioteca) ============ */
+function setSession(j){
+  S.session = {access_token:j.access_token, refresh_token:j.refresh_token, expires_at: j.expires_at || Math.floor(Date.now()/1000)+(j.expires_in||3600), user:{id:j.user&&j.user.id, email:j.user&&j.user.email}};
+  store.set("session",S.session);
+}
+function endSession(msg){
+  S.session=null; store.del("session"); showLogin(msg);
+}
+async function refreshToken(){
+  const r = await fetch(API+"/auth/v1/token?grant_type=refresh_token",{method:"POST",headers:{apikey:KEY,"Content-Type":"application/json"},body:JSON.stringify({refresh_token:S.session.refresh_token})});
+  if(r.ok){ setSession(await r.json()); return true; }
+  if(r.status===400 || r.status===401 || r.status===403){ endSession("Sua sessão expirou. Entre de novo."); throw {code:"auth"}; }
+  throw {code:"http", status:r.status};
+}
+async function api(path,opts,retry){
+  opts = opts || {}; if(retry===undefined) retry = true;
+  if(!S.session) throw {code:"auth"};
+  if(Date.now()/1000 > S.session.expires_at-60) await refreshToken();
+  const r = await fetch(API+path, Object.assign({}, opts, {headers:Object.assign({apikey:KEY, Authorization:"Bearer "+S.session.access_token, "Content-Type":"application/json"}, opts.headers||{})}));
+  if(r.status===401 && retry){ await refreshToken(); return api(path,opts,false); }
+  if(!r.ok){ let msg=""; try{ msg=await r.text(); }catch(e){} throw {code:"http", status:r.status, msg}; }
+  return r;
+}
+const toRow = d => ({
+  id:d.id, data:d.data||null, valor_centavos:d.valor==null?null:d.valor, descricao:d.descricao||"", local:d.local||"",
+  categoria:d.categoria||"", metodo:d.metodo||"", autor:d.autor||"", criado_em:new Date(d.criadoEm||Date.now()).toISOString(), excluido:!!d.excluido
+});
+const fromRow = r => ({
+  id:r.id, data:r.data||today(), valor:r.valor_centavos==null?null:Number(r.valor_centavos), descricao:r.descricao||"", local:r.local||"",
+  categoria:r.categoria||"", metodo:r.metodo||"", autor:r.autor||"", criadoEm:Date.parse(r.criado_em)||0, excluido:!!r.excluido
+});
+
+async function sync(){
+  if(!HAS_SYNC || !S.session || S.syncing) { renderSync(); return; }
+  S.syncing = true; renderSync();
+  try{
+    // 1) envia o que foi feito neste aparelho
+    const ids = [...S.dirty];
+    for(let i=0;i<ids.length;i+=200){
+      const chunk = ids.slice(i,i+200).map(id => S.items.get(id)).filter(Boolean);
+      const marks = chunk.map(d => d.atualizadoLocal);
+      if(chunk.length) await api("/rest/v1/despesas?on_conflict=id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify(chunk.map(toRow))});
+      chunk.forEach((d,k) => { const cur=S.items.get(d.id); if(!cur || cur.atualizadoLocal===marks[k]) S.dirty.delete(d.id); });
+      saveLocal();
+    }
+    if(S.listsDirty){
+      await api("/rest/v1/config?on_conflict=id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify([{id:"listas", valor:S.lists}])});
+      S.listsDirty=false; store.set("listsDirty",false);
+    }
+    // 2) recebe o que a família lançou (com 5 min de folga para não perder nada)
+    let desde = S.lastPull ? new Date(Date.parse(S.lastPull)-5*60*1000).toISOString() : "1970-01-01T00:00:00Z";
+    for(let guard=0; guard<50; guard++){
+      const r = await api("/rest/v1/despesas?select=*&atualizado_em=gt."+encodeURIComponent(desde)+"&order=atualizado_em.asc&limit=1000");
+      const rows = await r.json();
+      for(const row of rows){ if(!S.dirty.has(row.id)) S.items.set(row.id, fromRow(row)); }
+      if(rows.length){ desde = rows[rows.length-1].atualizado_em; if(!S.lastPull || Date.parse(desde)>Date.parse(S.lastPull)) S.lastPull = desde; }
+      if(rows.length<1000) break;
+    }
+    saveLocal();
+    if(!S.listsDirty){
+      const rc = await api("/rest/v1/config?select=valor&id=eq.listas");
+      const cfg = (await rc.json())[0];
+      if(cfg && cfg.valor && Array.isArray(cfg.valor.cats) && Array.isArray(cfg.valor.mets)){
+        const novo = JSON.stringify(cfg.valor)!==JSON.stringify(S.lists);
+        S.lists = {cats:cfg.valor.cats, mets:cfg.valor.mets}; store.set("lists",S.lists);
+        if(novo){ renderLists(); quick.refreshChips(); }
+      }
+    }
+    S.online = true; showBanner("");
+  }catch(e){
+    S.online = false;
+    if(e && e.code==="http"){
+      if(e.status===401 || e.status===403) showBanner("O banco recusou o acesso. Confira se as regras do banco foram criadas (arquivo supabase.sql).");
+      else if(e.status===404) showBanner("Tabela não encontrada no banco. Rode o arquivo supabase.sql no Supabase.");
+      else showBanner("Erro ao sincronizar ("+e.status+"). Os lançamentos continuam guardados neste aparelho.");
+    }
+  }finally{
+    S.syncing = false; renderSync(); render();
+  }
+}
+setInterval(() => { if(!document.hidden) sync(); }, 30000);
+window.addEventListener("online", sync);
+document.addEventListener("visibilitychange", () => { if(!document.hidden) sync(); });
+$("sync").onclick = () => sync();
+
+/* ============ Login ============ */
+function showLogin(msg){ $("login").hidden=false; const e=$("lErr"); e.textContent=msg||""; e.hidden=!msg; }
+$("loginForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const email=$("lEmail").value.trim(), senha=$("lSenha").value, err=$("lErr"), btn=$("lBtn");
+  err.hidden=true;
+  if(!email || !senha){ err.textContent="Preencha e-mail e senha."; err.hidden=false; return; }
+  btn.disabled=true; btn.textContent="Entrando…";
+  try{
+    const r = await fetch(API+"/auth/v1/token?grant_type=password",{method:"POST",headers:{apikey:KEY,"Content-Type":"application/json"},body:JSON.stringify({email,password:senha})});
+    if(!r.ok){ err.textContent = r.status===400 ? "E-mail ou senha incorretos." : "Não foi possível entrar ("+r.status+")."; err.hidden=false; return; }
+    setSession(await r.json()); $("login").hidden=true; $("lSenha").value="";
+    // lançamentos feitos antes do login ficam com o nome de quem entrou
+    for(const d of S.items.values()) if(!d.autor){ d.autor=autorPadrao(); S.dirty.add(d.id); }
+    saveLocal(); renderAccount(); sync();
+  }catch(ex){ err.textContent="Sem internet. Conecte-se para entrar pela primeira vez."; err.hidden=false; }
+  finally{ btn.disabled=false; btn.textContent="Entrar"; }
+});
+(function(){
+  const b=$("logout"); let armed=false, t;
+  b.onclick = () => {
+    if(!armed){ armed=true; b.classList.add("armed"); b.textContent = S.dirty.size ? "Há "+S.dirty.size+" não enviados. Sair mesmo assim?" : "Confirmar saída"; t=setTimeout(()=>{armed=false;b.classList.remove("armed");b.textContent="Sair desta conta";},4000); return; }
+    clearTimeout(t);
+    ["items","dirty","lastPull","listsDirty"].forEach(store.del);
+    S.items=new Map(); S.dirty=new Set(); S.lastPull=null;
+    endSession(""); render(); armed=false; b.classList.remove("armed"); b.textContent="Sair desta conta";
+  };
+})();
+
+/* ============ Telas ============ */
+function renderSync(){
+  const p=$("sync"), t=$("syncTxt"); p.className="pill";
+  const n = S.dirty.size;
+  if(!HAS_SYNC){ p.classList.add("wait"); t.textContent="Só neste aparelho"; return; }
+  if(S.syncing){ t.textContent = "Sincronizando…"; return; }
+  if(n){ p.classList.add("wait"); t.textContent = n+" aguardando envio"; return; }
+  if(S.online){ p.classList.add("ok"); t.textContent="Sincronizado"; return; }
+  t.textContent = S.online===false ? "Sem internet" : "Iniciando…";
+}
+function render(){
+  const list = items(); const total = list.reduce((s,d)=>s+(d.valor||0),0);
+  $("mLabel").textContent = monthName(S.month); $("mTotal").textContent = money(total);
+  const inc = list.filter(isIncomplete).length;
+  $("tabExt").textContent = inc ? "Extrato ("+inc+")" : "Extrato";
+  if(S.tab==="extrato") renderList(list,inc);
+  if(S.tab==="graficos") renderCharts(list,total);
+  renderSync();
+}
+function renderList(list,inc){
+  const fb=$("filters"); fb.innerHTML="";
+  [["todos","Todos ("+list.length+")"],["inc","A completar ("+inc+")"]].forEach(([k,l]) => {
+    const b=document.createElement("button"); b.className="chip"; b.textContent=l; b.setAttribute("aria-pressed",String(S.filter===k)); b.onclick=()=>{S.filter=k;render();}; fb.appendChild(b);
+  });
+  const rows = S.filter==="inc" ? list.filter(isIncomplete) : list;
+  const box=$("list"); box.innerHTML="";
+  if(!rows.length){ const e=document.createElement("div"); e.className="empty"; e.textContent = S.filter==="inc" ? "Tudo completo neste mês." : "Nenhuma despesa em "+monthName(S.month)+". Use a aba Lançar para registrar a primeira."; box.appendChild(e); return; }
+  const byDay=new Map(); rows.forEach(d => { if(!byDay.has(d.data)) byDay.set(d.data,[]); byDay.get(d.data).push(d); });
+  for(const [day,arr] of byDay){
+    const sec=document.createElement("div"); sec.className="day";
+    const h=document.createElement("h3"); const a=document.createElement("span"); a.textContent=dayLabel(day);
+    const b=document.createElement("span"); b.className="num"; b.textContent=money(arr.reduce((s,d)=>s+(d.valor||0),0)); h.append(a,b); sec.appendChild(h);
+    for(const d of arr){
+      const it=document.createElement("button"); it.className="item"; it.type="button"; it.onclick=()=>openSheet(d.id);
+      const t=document.createElement("span"); t.className="d"; t.textContent=d.descricao||d.local||d.categoria||d.metodo||"Sem descrição";
+      const v=document.createElement("span"); v.className="v num"; v.textContent = d.valor!=null ? money(d.valor) : "—";
+      const m=document.createElement("span"); m.className="meta";
+      const add=(txt,cls)=>{ const s=document.createElement("span"); if(cls) s.className=cls; s.textContent=txt; m.appendChild(s); };
+      if(d.local && d.descricao) add(d.local);
+      if(d.categoria) add(d.categoria,"tag");
+      if(d.metodo) add(d.metodo,"tag");
+      if(isIncomplete(d)) add("Completar","tag inc");
+      if(S.dirty.has(d.id)) add("Não enviado","tag");
+      if(d.autor) add("por "+d.autor);
+      it.append(t,v,m); sec.appendChild(it);
+    }
+    box.appendChild(sec);
+  }
+}
+function groupBy(list,key,empty){ const m=new Map(); list.forEach(d => { if(d.valor==null) return; const k=d[key]||empty; m.set(k,(m.get(k)||0)+d.valor); }); return [...m.entries()].sort((a,b)=>b[1]-a[1]); }
+function bars(host,groups,total,colorFor){
+  host.innerHTML="";
+  if(!groups.length){ const e=document.createElement("div"); e.className="hint"; e.textContent="Sem valores neste mês."; host.appendChild(e); return; }
+  const max = groups[0][1] || 1;
+  groups.forEach(([name,val],i) => {
+    const r=document.createElement("div"); r.className="bar";
+    const n=document.createElement("span"); n.className="n"; n.textContent=name;
+    const t=document.createElement("span"); t.className="t num"; t.textContent=money(val);
+    const p=document.createElement("span"); p.className="p"; p.textContent=Math.round(val/total*100)+"%"; t.appendChild(p);
+    const tr=document.createElement("div"); tr.className="track"; const fl=document.createElement("div"); fl.className="fill";
+    fl.style.width = Math.max(1,val/max*100)+"%"; fl.style.background = "var("+colorFor(name,i)+")"; tr.appendChild(fl);
+    r.append(n,t,tr); host.appendChild(r);
+  });
+}
+function renderCharts(list,total){
+  const {days} = monthRange(S.month); const cur = S.month===today().slice(0,7); const elapsed = cur ? Number(today().slice(8)) : days;
+  $("kTotal").textContent=money(total); $("kQtd").textContent=String(list.length); $("kMedia").textContent=money(Math.round(total/Math.max(1,elapsed)));
+  const catColor = n => { const i=S.lists.cats.indexOf(n); return i<0 ? "--c9" : COLORS[i%(COLORS.length-1)]; };
+  bars($("chCat"), groupBy(list,"categoria","Sem categoria"), total||1, n => n==="Sem categoria" ? "--c9" : catColor(n));
+  bars($("chMet"), groupBy(list,"metodo","Sem forma de pagamento"), total||1, (n,i) => n==="Sem forma de pagamento" ? "--c9" : COLORS[i%(COLORS.length-1)]);
+  const per = new Array(days).fill(0); list.forEach(d => { if(d.valor) per[Number(d.data.slice(8))-1]+=d.valor; });
+  const mx = Math.max(1,...per); const box=$("chDays"); box.innerHTML="";
+  per.forEach((v,i) => { const b=document.createElement("div"); b.style.height=(v/mx*100)+"%"; if(!v) b.className="zero"; b.title=(i+1)+": "+money(v); box.appendChild(b); });
+  $("lastDay").textContent=String(days);
+}
+function renderLists(){
+  [["catEdit","cats"],["metEdit","mets"]].forEach(([hid,key]) => {
+    const box=$(hid); box.innerHTML="";
+    S.lists[key].forEach((name,i) => {
+      const c=document.createElement("span"); c.className="chip"; const t=document.createElement("span"); t.textContent=name;
+      const x=document.createElement("button"); x.type="button"; x.setAttribute("aria-label","Remover "+name); x.textContent="×";
+      x.onclick=()=>{ S.lists[key]=S.lists[key].filter((_,j)=>j!==i); saveLists(); };
+      c.append(t,x); box.appendChild(c);
+    });
+  });
+}
+function saveLists(){ store.set("lists",S.lists); S.listsDirty=true; store.set("listsDirty",true); renderLists(); quick.refreshChips(); sync(); }
+function addTo(key,inputId){ const v=$(inputId).value.trim(); if(!v) return; if(!S.lists[key].includes(v)){ S.lists[key]=S.lists[key].concat(v); saveLists(); } $(inputId).value=""; }
+$("catAdd").onclick=()=>addTo("cats","catNew"); $("metAdd").onclick=()=>addTo("mets","metNew");
+$("catNew").addEventListener("keydown",e=>{ if(e.key==="Enter") addTo("cats","catNew"); });
+$("metNew").addEventListener("keydown",e=>{ if(e.key==="Enter") addTo("mets","metNew"); });
+function renderAccount(){
+  $("nome").value = S.nome;
+  $("nome").placeholder = autorPadrao() || "Como aparece nos lançamentos";
+  $("contaInfo").textContent = !HAS_SYNC ? "Sincronização ainda não configurada: os dados ficam só neste aparelho."
+    : S.session ? "Conectado como "+(S.session.user.email||"")+"." : "";
+  $("logout").hidden = !(HAS_SYNC && S.session);
+}
+$("nome").addEventListener("change", () => { S.nome=$("nome").value.trim(); store.set("nome",S.nome); toast("Nome salvo"); });
+
+document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => {
+  S.tab=b.dataset.tab; document.querySelectorAll("nav.tabs button").forEach(x=>x.setAttribute("aria-selected",String(x===b)));
+  ["lancar","extrato","graficos","ajustes"].forEach(t => $("v-"+t).hidden = t!==S.tab);
+  if(S.tab==="ajustes") renderAccount();
+  render(); window.scrollTo(0,0);
+});
+$("prevM").onclick=()=>{ S.month=shiftMonth(S.month,-1); render(); };
+$("nextM").onclick=()=>{ S.month=shiftMonth(S.month,1); render(); };
+
+/* ============ Exportar Excel ============ */
+function loadXLSX(){
+  if(window.XLSX) return Promise.resolve();
+  return new Promise((res,rej) => { const s=document.createElement("script"); s.src="vendor/xlsx.full.min.js"; s.onload=res; s.onerror=rej; document.head.appendChild(s); });
+}
+$("exportBtn").onclick = async () => {
+  const hint=$("exportHint"); hint.textContent="";
+  try{ await loadXLSX(); }catch(e){ hint.textContent="Não foi possível carregar o gerador de Excel. Abra o app uma vez com internet e tente de novo."; return; }
+  const list = items().slice().reverse();
+  const rows = [["Data","Valor (R$)","Descrição","Local","Categoria","Forma de pagamento","Lançado por","Situação"]];
+  list.forEach(d => { const [y,m,dd]=d.data.split("-"); rows.push([dd+"/"+m+"/"+y, d.valor!=null?d.valor/100:null, d.descricao||"", d.local||"", d.categoria||"", d.metodo||"", d.autor||"", isIncomplete(d)?"A completar":"Completo"]); });
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  ws["!cols"]=[{wch:11},{wch:12},{wch:30},{wch:22},{wch:20},{wch:22},{wch:16},{wch:12}];
+  for(let r=1;r<rows.length;r++){ const c=ws[XLSX.utils.encode_cell({r,c:1})]; if(c && c.t==="n") c.z='"R$" #,##0.00'; }
+  ws["!autofilter"]={ref:"A1:H"+rows.length};
+  const total = list.reduce((s,d)=>s+(d.valor||0),0)/100;
+  const res = [["Resumo de "+monthName(S.month)],[],["Total do mês",total],[],["Categoria","Total (R$)","%"]];
+  groupBy(list,"categoria","Sem categoria").forEach(([k,v]) => res.push([k,v/100,total?v/100/total:0]));
+  res.push([],["Forma de pagamento","Total (R$)","%"]);
+  groupBy(list,"metodo","Sem forma de pagamento").forEach(([k,v]) => res.push([k,v/100,total?v/100/total:0]));
+  const ws2 = XLSX.utils.aoa_to_sheet(res); ws2["!cols"]=[{wch:26},{wch:14},{wch:8}];
+  Object.keys(ws2).forEach(a => { if(a[0]==="!") return; const c=ws2[a]; if(c.t!=="n") return; if(a[0]==="B") c.z='"R$" #,##0.00'; if(a[0]==="C") c.z="0.0%"; });
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,"Despesas"); XLSX.utils.book_append_sheet(wb,ws2,"Resumo");
+  XLSX.writeFile(wb, "despesas-"+S.month+".xlsx");
+  toast("Planilha gerada");
+};
+
+/* ============ Início ============ */
+if("serviceWorker" in navigator){ window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(()=>{})); }
+renderLists(); renderAccount(); render();
+if(HAS_SYNC){
+  if(!S.session) showLogin("");
+  else sync();
+}else{
+  showBanner("Sincronização ainda não configurada: por enquanto os lançamentos ficam só neste aparelho.");
+}
+})();
