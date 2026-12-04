@@ -264,6 +264,7 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
     <button id="nextM" aria-label="Próximo mês">›</button>
   </div>
   <div id="banner" class="banner" hidden></div>
+  <div id="updBanner" class="banner" hidden></div>
 
   <div id="lancarBk" hidden></div>
   <section class="view" id="v-lancar" role="dialog" aria-labelledby="lancarTitle">
@@ -339,7 +340,12 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
       <p class="hint" style="margin:0">No Safari, toque em Compartilhar e depois em “Adicionar à Tela de Início”. Depois da primeira abertura com internet, o app abre e registra despesas mesmo sem conexão; tudo é enviado quando a internet voltar.</p>
     </div>
     <div class="actions" style="margin-top:12px"><button class="btn danger" id="logout" hidden>Sair desta conta</button></div>
-    <p class="hint">Versão do app: 8</p>
+    <div class="card" style="margin-top:12px">
+      <span class="lbl">Atualização</span>
+      <p class="hint" style="margin-top:0">Versão do app: <b id="appVer"></b>. O app se atualiza sozinho quando abre com internet.</p>
+      <div class="actions"><button class="btn" id="updBtn" type="button">Verificar atualização</button></div>
+      <p class="hint" id="updInfo" style="margin-bottom:0" aria-live="polite"></p>
+    </div>
   </section>
 </div>
 
