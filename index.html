@@ -124,6 +124,37 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
 .login .card{width:100%;max-width:380px;display:grid;gap:12px}
 .login h1{margin:0;font-size:22px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(74px + env(safe-area-inset-bottom,0px));z-index:30;background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:12px;font-weight:700;font-size:14px;max-width:calc(100% - 32px)}
+
+/* ===== Modo PC (tela larga): formulário fixo à esquerda, abas no topo, extrato em tabela ===== */
+.tblwrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+.tbl{width:100%;border-collapse:collapse;font-size:14px}
+.tbl th{text-align:left;font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+.tbl td{padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}
+.tbl tr.row{cursor:pointer}
+.tbl tr.row:hover td,.tbl tr.row:focus-visible td{background:var(--surface-2)}
+.tbl tr.row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.tbl .r{text-align:right;white-space:nowrap}
+.tbl .val{font-weight:800}
+.tbl tr.dayrow td{background:var(--bg);color:var(--muted);font-weight:700;font-size:12.5px;border-top:1px solid var(--line)}
+.tbl .desc{font-weight:600;max-width:260px}
+.tbl .faint{color:var(--muted)}
+@media (min-width:1000px){
+  .wrap{max-width:1240px;display:grid;grid-template-columns:380px minmax(0,1fr);column-gap:28px;align-items:start;padding-top:calc(72px + env(safe-area-inset-top,0px));padding-bottom:40px}
+  .top,.month,#banner{grid-column:1/-1}
+  #v-lancar{grid-column:1;grid-row:4;position:sticky;top:calc(72px + env(safe-area-inset-top,0px));max-height:calc(100vh - 88px);overflow:auto}
+  #v-extrato,#v-graficos,#v-ajustes{grid-column:2;grid-row:4}
+  nav.tabs{top:0;bottom:auto;border-top:0;border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top,0px);padding-bottom:0}
+  nav.tabs .in{max-width:1240px;display:flex;justify-content:center;gap:4px;padding:0 16px}
+  nav.tabs button{flex-direction:row;gap:8px;height:56px;padding:0 18px;font-size:14px;border-bottom:2px solid transparent}
+  nav.tabs button[aria-selected="true"]{border-bottom-color:var(--accent)}
+  nav.tabs button[data-tab="lancar"]{display:none}
+  #v-graficos{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:12px;align-items:start}
+  #v-graficos>.kpis,#v-graficos>.full,#v-graficos>.actions,#v-graficos>.hint{grid-column:1/-1}
+  #v-ajustes{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:12px;align-items:start}
+  #v-ajustes>*{grid-column:1/-1}
+  #v-ajustes>.card:nth-of-type(3),#v-ajustes>.card:nth-of-type(4){grid-column:auto}
+  .toast{bottom:24px}
+}
 </style>
 </head>
 <body>
@@ -157,7 +188,7 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
     </div>
     <div class="card chart"><h2>Por categoria</h2><div id="chCat"></div></div>
     <div class="card chart"><h2>Por forma de pagamento</h2><div id="chMet"></div></div>
-    <div class="card chart"><h2>Por dia</h2><div class="days" id="chDays"></div><div class="daysx"><span>1</span><span id="lastDay"></span></div></div>
+    <div class="card chart full"><h2>Por dia</h2><div class="days" id="chDays"></div><div class="daysx"><span>1</span><span id="lastDay"></span></div></div>
     <div class="actions" style="margin-top:12px"><button class="btn primary" id="exportBtn">Exportar mês para Excel</button></div>
     <p class="hint" id="exportHint"></p>
   </section>

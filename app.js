@@ -31,7 +31,7 @@ const S = {
   session: store.get("session",null),
   nome: store.get("nome",""),
   familia: store.get("familia",null), membro: true,
-  online: null, syncing: false, tab: "lancar", filter: "todos"
+  online: null, syncing: false, tab: "lancar", filter: "todos", wide: false
 };
 function saveLocal(){ store.set("items",[...S.items.values()]); store.set("dirty",[...S.dirty]); store.set("lastPull",S.lastPull); }
 
@@ -355,7 +355,8 @@ function renderList(list,inc){
   });
   const rows = S.filter==="inc" ? list.filter(isIncomplete) : list;
   const box=$("list"); box.innerHTML="";
-  if(!rows.length){ const e=document.createElement("div"); e.className="empty"; e.textContent = S.filter==="inc" ? "Tudo completo neste mês." : "Nenhuma despesa em "+monthName(S.month)+". Use a aba Lançar para registrar a primeira."; box.appendChild(e); return; }
+  if(!rows.length){ const e=document.createElement("div"); e.className="empty"; e.textContent = S.filter==="inc" ? "Tudo completo neste mês." : "Nenhuma despesa em "+monthName(S.month)+". "+(S.wide?"Use o formulário ao lado":"Use a aba Lançar")+" para registrar a primeira."; box.appendChild(e); return; }
+  if(S.wide){ renderTable(box,rows); return; }
   const byDay=new Map(); rows.forEach(d => { if(!byDay.has(d.data)) byDay.set(d.data,[]); byDay.get(d.data).push(d); });
   for(const [day,arr] of byDay){
     const sec=document.createElement("div"); sec.className="day";
@@ -462,12 +463,43 @@ async function addFamilia(){
 $("famAdd").onclick=addFamilia; $("famNew").addEventListener("keydown",e=>{ if(e.key==="Enter") addFamilia(); });
 $("nome").addEventListener("change", () => { S.nome=$("nome").value.trim(); store.set("nome",S.nome); toast("Nome salvo"); });
 
-document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => {
-  S.tab=b.dataset.tab; document.querySelectorAll("nav.tabs button").forEach(x=>x.setAttribute("aria-selected",String(x===b)));
-  ["lancar","extrato","graficos","ajustes"].forEach(t => $("v-"+t).hidden = t!==S.tab);
-  if(S.tab==="ajustes") renderAccount();
-  render(); window.scrollTo(0,0);
-});
+function renderTable(box,rows){
+  const w=document.createElement("div"); w.className="tblwrap";
+  const t=document.createElement("table"); t.className="tbl";
+  const th=document.createElement("thead"); const hr=document.createElement("tr");
+  [["Descrição",""],["Local",""],["Categoria",""],["Pagamento",""],["Por",""],["Valor","r"]].forEach(([n,c])=>{ const x=document.createElement("th"); x.textContent=n; if(c) x.className=c; hr.appendChild(x); });
+  th.appendChild(hr); t.appendChild(th);
+  const tb=document.createElement("tbody");
+  const byDay=new Map(); rows.forEach(d => { if(!byDay.has(d.data)) byDay.set(d.data,[]); byDay.get(d.data).push(d); });
+  const td=(txt,cls)=>{ const c=document.createElement("td"); if(cls) c.className=cls; c.textContent=txt; return c; };
+  for(const [day,arr] of byDay){
+    const dr=document.createElement("tr"); dr.className="dayrow";
+    const a=td(dayLabel(day)); a.colSpan=5; dr.append(a, td(money(arr.reduce((s,d)=>s+(d.valor||0),0)),"r num")); tb.appendChild(dr);
+    for(const d of arr){
+      const tr=document.createElement("tr"); tr.className="row"; tr.tabIndex=0;
+      tr.onclick=()=>openSheet(d.id); tr.onkeydown=e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); openSheet(d.id); } };
+      const ds=td(d.descricao||"Sem descrição","desc"+(d.descricao?"":" faint"));
+      const tags=[]; if(isIncomplete(d)) tags.push(["Completar","tag inc"]); if(S.dirty.has(d.id)) tags.push(["Não enviado","tag"]);
+      tags.forEach(([x,c])=>{ const s=document.createElement("span"); s.className=c; s.style.marginLeft="6px"; s.textContent=x; ds.appendChild(s); });
+      tr.append(ds, td(d.local||"—",d.local?"":"faint"), td(d.categoria||"—",d.categoria?"":"faint"), td(d.metodo||"—",d.metodo?"":"faint"), td(d.autor||"","faint"), td(d.valor!=null?money(d.valor):"—","r num val"));
+      tb.appendChild(tr);
+    }
+  }
+  t.appendChild(tb); w.appendChild(t); box.appendChild(w);
+}
+function selectTab(tab){
+  if(S.wide && tab==="lancar") tab="extrato";
+  S.tab=tab;
+  document.querySelectorAll("nav.tabs button").forEach(x=>x.setAttribute("aria-selected",String(x.dataset.tab===tab)));
+  ["lancar","extrato","graficos","ajustes"].forEach(t => $("v-"+t).hidden = !(t===tab || (S.wide && t==="lancar")));
+  if(tab==="ajustes") renderAccount();
+  render();
+}
+document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => { selectTab(b.dataset.tab); window.scrollTo(0,0); });
+const WIDE = window.matchMedia("(min-width: 1000px)");
+function onWide(){ S.wide = WIDE.matches; selectTab(S.tab); }
+if(WIDE.addEventListener) WIDE.addEventListener("change",onWide); else if(WIDE.addListener) WIDE.addListener(onWide);
+onWide();
 $("prevM").onclick=()=>{ S.month=shiftMonth(S.month,-1); render(); };
 $("nextM").onclick=()=>{ S.month=shiftMonth(S.month,1); render(); };
 
