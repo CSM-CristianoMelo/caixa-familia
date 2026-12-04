@@ -244,6 +244,12 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
 .metrow .sw[aria-checked="true"]{box-shadow:0 0 0 2px var(--fg)}
 .metrow .del{border:0;background:transparent;color:var(--muted);font-size:20px;line-height:1;padding:0 4px}
 #metEdit{display:block;margin-bottom:8px}
+
+.move{display:inline-flex;gap:4px}
+.mv{width:32px;height:32px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--muted);font-size:12px;line-height:1;padding:0}
+.mv:disabled{opacity:.3;cursor:default}
+#catEdit{margin-bottom:8px}
+#metEdit .metrow .swatches{flex-basis:100%;margin-left:0}
 </style>
 </head>
 <body>
@@ -317,12 +323,13 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
     </div>
     <div class="card" style="margin-top:12px">
       <span class="lbl">Categorias</span>
-      <div class="listedit" id="catEdit"></div>
+      <p class="hint" style="margin-top:0">Use ▲ ▼ para mudar a ordem em que aparecem ao lançar.</p>
+      <div id="catEdit"></div>
       <div class="addrow"><input id="catNew" placeholder="Nova categoria"><button class="btn" id="catAdd">Adicionar</button></div>
     </div>
     <div class="card" style="margin-top:12px">
       <span class="lbl">Formas de pagamento (cartões e caixa)</span>
-      <p class="hint" style="margin-top:0">Toque numa bolinha para escolher a cor de cada forma de pagamento.</p>
+      <p class="hint" style="margin-top:0">Toque numa bolinha para escolher a cor. Use ▲ ▼ para mudar a ordem.</p>
       <div class="listedit" id="metEdit"></div>
       <div class="addrow"><input id="metNew" placeholder="Ex.: Cartão Nubank"><button class="btn" id="metAdd">Adicionar</button></div>
     </div>
@@ -332,7 +339,7 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
       <p class="hint" style="margin:0">No Safari, toque em Compartilhar e depois em “Adicionar à Tela de Início”. Depois da primeira abertura com internet, o app abre e registra despesas mesmo sem conexão; tudo é enviado quando a internet voltar.</p>
     </div>
     <div class="actions" style="margin-top:12px"><button class="btn danger" id="logout" hidden>Sair desta conta</button></div>
-    <p class="hint">Versão do app: 7</p>
+    <p class="hint">Versão do app: 8</p>
   </section>
 </div>
 

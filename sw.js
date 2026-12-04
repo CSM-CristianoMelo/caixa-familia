@@ -1,6 +1,6 @@
 // Guarda o app no aparelho para abrir sem internet.
 // Ao publicar uma versão nova, aumente o número abaixo.
-const VERSAO = "caixa-v7";
+const VERSAO = "caixa-v8";
 const ARQUIVOS = [
   "./", "./index.html", "./app.js", "./config.js", "./manifest.webmanifest",
   "./vendor/xlsx.full.min.js",

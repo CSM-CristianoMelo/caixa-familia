@@ -245,8 +245,10 @@ async function sync(){
       saveLocal();
     }
     if(S.listsDirty){
-      await api("/rest/v1/config?on_conflict=id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify([{id:"listas", valor:S.lists}])});
-      S.listsDirty=false; store.set("listsDirty",false);
+      const enviado = JSON.stringify(S.lists);
+      await api("/rest/v1/config?on_conflict=id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify([{id:"listas", valor:JSON.parse(enviado)}])});
+      // só marca como enviado se ninguém mexeu nas listas enquanto enviava
+      if(JSON.stringify(S.lists)===enviado){ S.listsDirty=false; store.set("listsDirty",false); }
     }
     // 2) recebe o que a família lançou (com 5 min de folga para não perder nada)
     let desde = S.lastPull ? new Date(Date.parse(S.lastPull)-5*60*1000).toISOString() : "1970-01-01T00:00:00Z";
@@ -261,7 +263,8 @@ async function sync(){
     if(!S.listsDirty){
       const rc = await api("/rest/v1/config?select=valor&id=eq.listas");
       const cfg = (await rc.json())[0];
-      if(cfg && cfg.valor && Array.isArray(cfg.valor.cats) && Array.isArray(cfg.valor.mets)){
+      if(S.listsDirty){ /* mudou durante o envio: manda de novo na próxima sincronização */ setTimeout(sync,500); }
+      else if(cfg && cfg.valor && Array.isArray(cfg.valor.cats) && Array.isArray(cfg.valor.mets)){
         const novo = JSON.stringify(cfg.valor)!==JSON.stringify(S.lists);
         S.lists = {cats:cfg.valor.cats, mets:cfg.valor.mets, cores:(cfg.valor.cores && typeof cfg.valor.cores==="object") ? cfg.valor.cores : {}, coresV1:!!cfg.valor.coresV1}; store.set("lists",S.lists);
         if(!S.lists.coresV1){ migraPagamentos(); } else if(novo){ renderLists(); quick.refreshChips(); }
@@ -525,15 +528,29 @@ function setGView(v){
 }
 document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>setGView(b.dataset.g));
 $("prevY").onclick=()=>{ S.year--; render(); }; $("nextY").onclick=()=>{ S.year++; render(); };
+// Setas para subir/descer um item; a ordem aparece igual na tela de lançar e vale para toda a família.
+let ultimoMov=null;
+function moveBtns(key,i,name){
+  const g=document.createElement("span"); g.className="move";
+  [["up","▲",-1,"Subir "],["down","▼",1,"Descer "]].forEach(([c,txt,d,lbl]) => {
+    const b=document.createElement("button"); b.type="button"; b.className="mv "+c; b.textContent=txt; b.setAttribute("aria-label",lbl+name);
+    const j=i+d; b.disabled = j<0 || j>=S.lists[key].length;
+    b.onclick=()=>{ const arr=S.lists[key].slice(); [arr[i],arr[j]]=[arr[j],arr[i]]; S.lists[key]=arr; ultimoMov={key,name,c}; saveLists(); };
+    g.appendChild(b);
+  });
+  return g;
+}
 function renderLists(){
   renderMetEdit();
   [["catEdit","cats"]].forEach(([hid,key]) => {
     const box=$(hid); box.innerHTML="";
     S.lists[key].forEach((name,i) => {
-      const c=document.createElement("span"); c.className="chip"; const t=document.createElement("span"); t.textContent=name;
-      const x=document.createElement("button"); x.type="button"; x.setAttribute("aria-label","Remover "+name); x.textContent="×";
+      const row=document.createElement("div"); row.className="metrow";
+      const t=document.createElement("span"); t.className="chip"; t.textContent=name;
+      const sp=document.createElement("span"); sp.style.marginLeft="auto";
+      const x=document.createElement("button"); x.type="button"; x.className="del"; x.setAttribute("aria-label","Remover "+name); x.textContent="×";
       x.onclick=()=>{ S.lists[key]=S.lists[key].filter((_,j)=>j!==i); saveLists(); };
-      c.append(t,x); box.appendChild(c);
+      row.append(t,sp,moveBtns(key,i,name),x); box.appendChild(row);
     });
   });
 }
@@ -560,10 +577,11 @@ function renderMetEdit(){
     });
     const x=document.createElement("button"); x.type="button"; x.className="del"; x.setAttribute("aria-label","Remover "+name); x.textContent="×";
     x.onclick=()=>{ S.lists.mets=S.lists.mets.filter((_,j)=>j!==i); saveLists(); };
-    row.append(t,sw,x); box.appendChild(row);
+    const sp=document.createElement("span"); sp.style.marginLeft="auto"; row.append(t,sp,moveBtns("mets",i,name),x,sw); box.appendChild(row);
   });
 }
-function saveLists(){ store.set("lists",S.lists); S.listsDirty=true; store.set("listsDirty",true); renderLists(); quick.refreshChips(); sync(); }
+function refocaMov(){ if(!ultimoMov) return; const {key,name,c}=ultimoMov; ultimoMov=null; const box=$(key==="cats"?"catEdit":"metEdit"); const b=[...box.querySelectorAll(".mv."+c)].find(x=>x.getAttribute("aria-label").endsWith(" "+name)); if(b && !b.disabled) b.focus(); }
+function saveLists(){ store.set("lists",S.lists); S.listsDirty=true; store.set("listsDirty",true); renderLists(); refocaMov(); quick.refreshChips(); sync(); }
 function addTo(key,inputId){ const v=$(inputId).value.trim(); if(!v) return; if(!S.lists[key].includes(v)){ S.lists[key]=S.lists[key].concat(v); saveLists(); } $(inputId).value=""; }
 $("catAdd").onclick=()=>addTo("cats","catNew"); $("metAdd").onclick=()=>addTo("mets","metNew");
 $("catNew").addEventListener("keydown",e=>{ if(e.key==="Enter") addTo("cats","catNew"); });
