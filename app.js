@@ -31,7 +31,7 @@ const S = {
   session: store.get("session",null),
   nome: store.get("nome",""),
   familia: store.get("familia",null), membro: true,
-  online: null, syncing: false, tab: "lancar", filter: "todos", wide: false, lancando: false, busca: "", sort: {k:"data", dir:-1}
+  online: null, syncing: false, tab: "lancar", filter: "todos", wide: false, lancando: false, busca: "", gview: "mes", year: null, sort: {k:"data", dir:-1}
 };
 function saveLocal(){ store.set("items",[...S.items.values()]); store.set("dirty",[...S.dirty]); store.set("lastPull",S.lastPull); }
 
@@ -345,7 +345,7 @@ function render(){
   const inc = list.filter(isIncomplete).length;
   $("tabExt").textContent = inc ? "Extrato ("+inc+")" : "Extrato";
   if(S.tab==="extrato") renderList(list,inc);
-  if(S.tab==="graficos") renderCharts(list,total);
+  if(S.tab==="graficos"){ if(S.gview==="ano") renderYear(); else renderCharts(list,total); }
   renderSync();
 }
 function renderList(list,inc){
@@ -405,7 +405,115 @@ function renderCharts(list,total){
   const mx = Math.max(1,...per); const box=$("chDays"); box.innerHTML="";
   per.forEach((v,i) => { const b=document.createElement("div"); b.style.height=(v/mx*100)+"%"; if(!v) b.className="zero"; b.title=(i+1)+": "+money(v); box.appendChild(b); });
   $("lastDay").textContent=String(days);
+  renderCompare(list);
 }
+/* ---------- Comparação com a média ---------- */
+const MES_CURTO=["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
+function monthTotals(cat){ // mapa "AAAA-MM" -> centavos (cat opcional)
+  const m=new Map();
+  for(const d of S.items.values()){ if(d.excluido||d.valor==null||!d.data) continue; if(cat!==undefined && (d.categoria||"Sem categoria")!==cat) continue; const k=d.data.slice(0,7); m.set(k,(m.get(k)||0)+d.valor); }
+  return m;
+}
+function firstMonth(){ let f=null; for(const d of S.items.values()){ if(!d.excluido&&d.data&&(!f||d.data<f)) f=d.data; } return f?f.slice(0,7):null; }
+function renderCompare(list){
+  const box=$("chCmp"); box.innerHTML="";
+  const fm=firstMonth(); const prev=[]; for(let i=1;i<=12;i++){ const m=shiftMonth(S.month,-i); if(fm && m>=fm) prev.push(m); }
+  if(!prev.length){ const e=document.createElement("div"); e.className="hint"; e.textContent="Ainda não há meses anteriores para comparar. A comparação aparece a partir do segundo mês de uso."; box.appendChild(e); return; }
+  const prevSet=new Set(prev); const hist=new Map();
+  for(const d of S.items.values()){ if(d.excluido||d.valor==null||!d.data||!prevSet.has(d.data.slice(0,7))) continue; const k=d.categoria||"Sem categoria"; hist.set(k,(hist.get(k)||0)+d.valor); }
+  const now=new Map(groupBy(list,"categoria","Sem categoria"));
+  const cats=[...new Set([...now.keys(),...hist.keys()])].map(k=>({k,cur:now.get(k)||0,avg:Math.round((hist.get(k)||0)/prev.length)})).filter(x=>x.cur||x.avg).sort((a,b)=>(b.cur-b.avg)-(a.cur-a.avg));
+  const g=document.createElement("div"); g.className="cmp";
+  const hd=(t,c)=>{ const s=document.createElement("span"); s.className="a"; if(c) s.style.textAlign=c; s.textContent=t; g.appendChild(s); };
+  hd("Categoria","left"); hd("Este mês / média"); hd("Diferença");
+  for(const x of cats){
+    const n=document.createElement("span"); n.className="n"; n.textContent=x.k;
+    const a=document.createElement("span"); a.className="a num"; a.textContent=money(x.cur)+" / "+money(x.avg);
+    const dlt=document.createElement("span"); dlt.className="delta num";
+    if(!x.avg){ dlt.classList.add("up"); dlt.textContent="novo"; }
+    else { const p=Math.round((x.cur-x.avg)/x.avg*100); dlt.classList.add(p>=10?"up":p<=-10?"down":"eq"); dlt.textContent=(p>0?"+":"")+p+"%"; }
+    g.append(n,a,dlt);
+  }
+  box.appendChild(g);
+  const nt=document.createElement("p"); nt.className="hint"; nt.style.marginBottom="0"; nt.textContent="Média calculada sobre "+prev.length+(prev.length===1?" mês anterior.":" meses anteriores."); box.appendChild(nt);
+}
+/* ---------- Visão anual ---------- */
+function renderYear(){
+  const y = S.year || Number(S.month.slice(0,4)); S.year=y;
+  $("yLabel").textContent=String(y);
+  const ym=i=>y+"-"+pad(i+1), pym=i=>(y-1)+"-"+pad(i+1);
+  const all=monthTotals(); const cur=MES_CURTO.map((_,i)=>all.get(ym(i))||0), prv=MES_CURTO.map((_,i)=>all.get(pym(i))||0);
+  const total=cur.reduce((a,b)=>a+b,0);
+  const nowYm=today().slice(0,7); const fm=firstMonth();
+  const counted=MES_CURTO.map((_,i)=>ym(i)).filter(m=>m<=nowYm && (!fm||m>=fm)).length || 1;
+  const media=Math.round(total/counted); const picoI=cur.indexOf(Math.max(...cur));
+  $("yTotal").textContent=money(total); $("yMedia").textContent=money(media); $("yPico").textContent = total ? MES_CURTO[picoI]+" · "+money(cur[picoI]) : "—";
+  // barras mensais
+  const temPrev=prv.some(v=>v>0);
+  const lg=$("yLegend"); lg.innerHTML="";
+  const leg=(c,t)=>{ const s=document.createElement("span"); s.className="legend"; const i=document.createElement("i"); i.style.background=c; s.append(i,document.createTextNode(t)); lg.appendChild(s); };
+  leg("var(--accent)",String(y)); if(temPrev) leg("var(--line)",String(y-1)); leg("var(--c3)","Mês mais caro");
+  const box=$("chMonths"); box.innerHTML="";
+  const mx=Math.max(1,...cur,...prv)*1.12;
+  const g=document.createElement("div"); g.className="mbars";
+  cur.forEach((v,i)=>{
+    const c=document.createElement("div"); c.className="mbar"; c.title=MES_CURTO[i]+"/"+y+": "+money(v)+(temPrev?" · "+(y-1)+": "+money(prv[i]):"");
+    if(temPrev){ const p=document.createElement("div"); p.className="prev"; p.style.height=(prv[i]/mx*100)+"%"; c.appendChild(p); }
+    const b=document.createElement("div"); b.className="cur"+(v&&i===picoI?" pk":""); b.style.height=(v/mx*100)+"%"; c.appendChild(b);
+    if(v){ const l=document.createElement("span"); l.className="vl num"; l.style.setProperty("--h",(v/mx*100)+"%"); l.textContent=v>=100000?Math.round(v/100000)+"k":Math.round(v/100); c.appendChild(l); }
+    g.appendChild(c);
+  });
+  if(total){ const al=document.createElement("div"); al.className="avgline"; al.style.bottom=(media/mx*100)+"%"; const t=document.createElement("span"); t.textContent="média "+money(media); al.appendChild(t); g.appendChild(al); }
+  box.appendChild(g);
+  const ml=document.createElement("div"); ml.className="mlabels"; MES_CURTO.forEach(m=>{ const s=document.createElement("span"); s.textContent=m; ml.appendChild(s); }); box.appendChild(ml);
+  // dados por categoria
+  const yearItems=[...S.items.values()].filter(d=>!d.excluido&&d.valor!=null&&d.data&&d.data.slice(0,4)===String(y));
+  const catMap=new Map();
+  yearItems.forEach(d=>{ const k=d.categoria||"Sem categoria"; if(!catMap.has(k)) catMap.set(k,new Array(12).fill(0)); catMap.get(k)[Number(d.data.slice(5,7))-1]+=d.valor; });
+  const cats=[...catMap.entries()].map(([k,arr])=>({k,arr,tot:arr.reduce((a,b)=>a+b,0)})).sort((a,b)=>b.tot-a.tot);
+  // mapa de calor
+  const hb=$("chHeat"); hb.innerHTML="";
+  if(!cats.length){ const e=document.createElement("div"); e.className="hint"; e.textContent="Sem despesas com valor em "+y+"."; hb.appendChild(e); }
+  else{
+    const t=document.createElement("table"); t.className="heat"; const tr0=document.createElement("tr");
+    const th0=document.createElement("th"); th0.className="cat"; th0.textContent="Categoria"; tr0.appendChild(th0);
+    MES_CURTO.forEach(m=>{ const th=document.createElement("th"); th.textContent=m; tr0.appendChild(th); });
+    const tht=document.createElement("th"); tht.textContent="Total"; tht.style.textAlign="right"; tr0.appendChild(tht); t.appendChild(tr0);
+    cats.forEach(c=>{
+      const tr=document.createElement("tr"); const th=document.createElement("th"); th.className="cat"; th.textContent=c.k; tr.appendChild(th);
+      const cmx=Math.max(...c.arr), avg=c.tot/counted;
+      c.arr.forEach((v,i)=>{ const td=document.createElement("td");
+        if(v){ const a=v/cmx; td.style.background="color-mix(in srgb, var(--accent) "+Math.round(12+a*70)+"%, var(--surface))"; if(a>.55) td.style.color="var(--accent-fg)";
+          td.textContent=v>=100000?(v/100000).toFixed(1).replace(".",",")+"k":String(Math.round(v/100)); td.title=c.k+" em "+MES_CURTO[i]+": "+money(v);
+          if(counted>2 && v>=avg*1.5) td.classList.add("hot"); }
+        else { td.textContent="·"; td.style.color="var(--line)"; }
+        tr.appendChild(td); });
+      const tt=document.createElement("td"); tt.className="tot"; tt.textContent=money(c.tot); tr.appendChild(tt); t.appendChild(tr);
+    });
+    hb.appendChild(t);
+  }
+  // picos sazonais
+  const pb=$("chPicos"); pb.innerHTML="";
+  const picos=[]; cats.forEach(c=>{ const avg=c.tot/counted; c.arr.forEach((v,i)=>{ if(counted>2 && v>=avg*1.5 && v>=5000) picos.push({k:c.k,i,v,x:v/avg}); }); });
+  picos.sort((a,b)=>(b.v-b.v/b.x)-(a.v-a.v/a.x));
+  if(!picos.length){ const e=document.createElement("div"); e.className="hint"; e.textContent = counted>2 ? "Nenhum pico relevante neste ano." : "Os picos aparecem depois de 3 meses de uso."; pb.appendChild(e); }
+  picos.slice(0,8).forEach(p=>{ const d=document.createElement("div"); d.className="pico"; const a=document.createElement("span"); const b=document.createElement("b"); b.textContent=p.k; a.append(b,document.createTextNode(" em "+MES_CURTO[p.i]));
+    const v=document.createElement("span"); v.className="num"; v.textContent=money(p.v)+" · "+p.x.toFixed(1).replace(".",",")+"× a média"; d.append(a,v); pb.appendChild(d); });
+  // rankings
+  const catColor = n => { const i=S.lists.cats.indexOf(n); return i<0 ? "--c9" : COLORS[i%(COLORS.length-1)]; };
+  bars($("chYCat"), cats.map(c=>[c.k,c.tot]), total||1, n => n==="Sem categoria" ? "--c9" : catColor(n));
+  bars($("chYMet"), groupBy(yearItems,"metodo","Sem forma de pagamento"), total||1, (n,i) => n==="Sem forma de pagamento" ? "--c9" : COLORS[i%(COLORS.length-1)]);
+  $("exportBtn").textContent="Exportar ano para Excel";
+}
+function setGView(v){
+  S.gview=v; document.querySelectorAll(".seg button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.g===v)));
+  $("gMes").hidden = v!=="mes"; $("gAno").hidden = v!=="ano";
+  $("exportBtn").textContent = v==="ano" ? "Exportar ano para Excel" : "Exportar mês para Excel";
+  if(v==="ano") S.year=Number(S.month.slice(0,4));
+  render();
+}
+document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>setGView(b.dataset.g));
+$("prevY").onclick=()=>{ S.year--; render(); }; $("nextY").onclick=()=>{ S.year++; render(); };
 function renderLists(){
   [["catEdit","cats"],["metEdit","mets"]].forEach(([hid,key]) => {
     const box=$(hid); box.innerHTML="";
@@ -531,7 +639,8 @@ function loadXLSX(){
 $("exportBtn").onclick = async () => {
   const hint=$("exportHint"); hint.textContent="";
   try{ await loadXLSX(); }catch(e){ hint.textContent="Não foi possível carregar o gerador de Excel. Abra o app uma vez com internet e tente de novo."; return; }
-  const list = items().slice().reverse();
+  const anual = S.tab==="graficos" && S.gview==="ano"; const Y=String(S.year||S.month.slice(0,4));
+  const list = anual ? [...S.items.values()].filter(d=>!d.excluido&&d.data&&d.data.slice(0,4)===Y).sort((a,b)=>a.data.localeCompare(b.data)||(a.criadoEm||0)-(b.criadoEm||0)) : items().slice().reverse();
   const rows = [["Data","Valor (R$)","Descrição","Local","Categoria","Forma de pagamento","Lançado por","Situação"]];
   list.forEach(d => { const [y,m,dd]=d.data.split("-"); rows.push([dd+"/"+m+"/"+y, d.valor!=null?d.valor/100:null, d.descricao||"", d.local||"", d.categoria||"", d.metodo||"", d.autor||"", isIncomplete(d)?"A completar":"Completo"]); });
   const ws = XLSX.utils.aoa_to_sheet(rows);
@@ -539,14 +648,23 @@ $("exportBtn").onclick = async () => {
   for(let r=1;r<rows.length;r++){ const c=ws[XLSX.utils.encode_cell({r,c:1})]; if(c && c.t==="n") c.z='"R$" #,##0.00'; }
   ws["!autofilter"]={ref:"A1:H"+rows.length};
   const total = list.reduce((s,d)=>s+(d.valor||0),0)/100;
-  const res = [["Resumo de "+monthName(S.month)],[],["Total do mês",total],[],["Categoria","Total (R$)","%"]];
+  const res = [["Resumo de "+(anual?Y:monthName(S.month))],[],[anual?"Total do ano":"Total do mês",total],[],["Categoria","Total (R$)","%"]];
   groupBy(list,"categoria","Sem categoria").forEach(([k,v]) => res.push([k,v/100,total?v/100/total:0]));
   res.push([],["Forma de pagamento","Total (R$)","%"]);
   groupBy(list,"metodo","Sem forma de pagamento").forEach(([k,v]) => res.push([k,v/100,total?v/100/total:0]));
   const ws2 = XLSX.utils.aoa_to_sheet(res); ws2["!cols"]=[{wch:26},{wch:14},{wch:8}];
   Object.keys(ws2).forEach(a => { if(a[0]==="!") return; const c=ws2[a]; if(c.t!=="n") return; if(a[0]==="B") c.z='"R$" #,##0.00'; if(a[0]==="C") c.z="0.0%"; });
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,"Despesas"); XLSX.utils.book_append_sheet(wb,ws2,"Resumo");
-  XLSX.writeFile(wb, "despesas-"+S.month+".xlsx");
+  if(anual){
+    const cm=new Map(); list.forEach(d=>{ if(d.valor==null) return; const k=d.categoria||"Sem categoria"; if(!cm.has(k)) cm.set(k,new Array(12).fill(0)); cm.get(k)[Number(d.data.slice(5,7))-1]+=d.valor/100; });
+    const head=["Categoria",...MES_CURTO,"Total"]; const grid=[head];
+    [...cm.entries()].sort((a,b)=>b[1].reduce((x,y)=>x+y,0)-a[1].reduce((x,y)=>x+y,0)).forEach(([k,arr])=>grid.push([k,...arr,arr.reduce((x,y)=>x+y,0)]));
+    const tm=new Array(12).fill(0); list.forEach(d=>{ if(d.valor!=null) tm[Number(d.data.slice(5,7))-1]+=d.valor/100; }); grid.push(["Total do mês",...tm,tm.reduce((x,y)=>x+y,0)]);
+    const ws3=XLSX.utils.aoa_to_sheet(grid); ws3["!cols"]=[{wch:22},...MES_CURTO.map(()=>({wch:11})),{wch:13}];
+    Object.keys(ws3).forEach(a=>{ if(a[0]==="!") return; const c=ws3[a]; if(c.t==="n") c.z='"R$" #,##0.00'; });
+    XLSX.utils.book_append_sheet(wb,ws3,"Categoria x Mês");
+  }
+  XLSX.writeFile(wb, "despesas-"+(anual?Y:S.month)+".xlsx");
   toast("Planilha gerada");
 };
 

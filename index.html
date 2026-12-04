@@ -177,6 +177,56 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
   #v-ajustes>.card:nth-of-type(3),#v-ajustes>.card:nth-of-type(4){grid-column:auto}
   .toast{bottom:24px;margin-left:118px}
 }
+
+/* ===== Gráficos: mês e ano ===== */
+.seg{display:inline-flex;background:var(--surface-2);border-radius:12px;padding:3px;gap:2px;margin-bottom:12px}
+.seg button{border:0;background:transparent;border-radius:9px;padding:7px 18px;font-weight:700;font-size:14px;color:var(--muted)}
+.seg button[aria-pressed="true"]{background:var(--surface);color:var(--fg);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.chart .sub{margin:-4px 0 10px}
+.yearnav{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.yearnav b{font-size:20px;min-width:56px;text-align:center}
+.yearnav button{width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-size:18px}
+.mbars{position:relative;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px;align-items:end;height:170px;border-bottom:1px solid var(--line)}
+.mbar{position:relative;height:100%;display:flex;align-items:flex-end;justify-content:center;gap:2px}
+.mbar .cur,.mbar .prev{width:44%;max-width:26px;border-radius:4px 4px 0 0;min-height:1px}
+.mbar .cur{background:var(--accent)} .mbar .prev{background:var(--line)}
+.mbar .cur.pk{background:var(--c3)}
+.mbar .vl{position:absolute;bottom:calc(var(--h) + 4px);font-size:10.5px;font-weight:700;color:var(--muted);white-space:nowrap}
+.avgline{position:absolute;left:0;right:0;border-top:2px dashed var(--muted);opacity:.55;pointer-events:none}
+.avgline span{position:absolute;left:0;top:-18px;font-size:11px;font-weight:700;color:var(--muted);background:var(--surface);padding:0 4px}
+.mlabels{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px;margin-top:4px;font-size:11px;color:var(--muted);text-align:center}
+.legend{display:inline-flex;align-items:center;gap:5px;margin-right:12px}
+.legend i{width:10px;height:10px;border-radius:3px;display:inline-block}
+.heatwrap{overflow-x:auto}
+.heat{border-collapse:separate;border-spacing:2px;font-size:12px;width:100%;min-width:760px}
+.heat th{font-size:11px;color:var(--muted);font-weight:700;padding:4px;text-align:center}
+.heat th.cat{text-align:left;position:sticky;left:0;background:var(--surface);white-space:nowrap;padding-right:10px;font-size:12.5px;color:var(--fg)}
+.heat td{text-align:center;padding:6px 2px;border-radius:5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.heat td.tot{font-weight:800;text-align:right;padding-right:6px}
+.heat td.hot{font-weight:800}
+.cmp{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px 12px;align-items:center;font-size:14px}
+.cmp .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.cmp .a{color:var(--muted);font-size:12.5px;text-align:right}
+.delta{font-size:12px;font-weight:800;padding:2px 8px;border-radius:999px;text-align:center;min-width:64px}
+.delta.up{background:var(--warn-soft);color:var(--warn)} .delta.down{background:var(--surface-2);color:var(--accent)} .delta.eq{background:var(--surface-2);color:var(--muted)}
+.pico{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
+.pico:first-child{border-top:0}
+.pico b{font-weight:700}
+@media (max-width:599px){
+  .gview .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .gview .kpis .kpi:last-child{grid-column:1/-1}
+  .mbar .vl{display:none}
+  .mbars{gap:2px}
+  .pico{flex-direction:column;gap:2px}
+}
+@media (min-width:1000px){
+  #v-graficos{display:block}
+  .gview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px;align-items:start}
+  .gview[hidden]{display:none}
+  .gview>.kpis,.gview>.full,.gview>.yearnav{grid-column:1/-1}
+  .mbars{height:240px}
+  .mbar .vl{font-size:11.5px}
+}
 </style>
 </head>
 <body>
@@ -205,6 +255,8 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
   </section>
 
   <section class="view" id="v-graficos" hidden>
+    <div class="seg" role="tablist" aria-label="Período dos gráficos"><button type="button" data-g="mes" aria-pressed="true">Mês</button><button type="button" data-g="ano" aria-pressed="false">Ano</button></div>
+    <div id="gMes" class="gview">
     <div class="kpis">
       <div class="kpi"><b>Total</b><span id="kTotal" class="num"></span></div>
       <div class="kpi"><b>Lançamentos</b><span id="kQtd" class="num"></span></div>
@@ -212,7 +264,22 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
     </div>
     <div class="card chart"><h2>Por categoria</h2><div id="chCat"></div></div>
     <div class="card chart"><h2>Por forma de pagamento</h2><div id="chMet"></div></div>
+    <div class="card chart full"><h2>Comparado com a média dos últimos 12 meses</h2><p class="hint sub">Quanto cada categoria gastou neste mês contra o normal dela.</p><div id="chCmp"></div></div>
     <div class="card chart full"><h2>Por dia</h2><div class="days" id="chDays"></div><div class="daysx"><span>1</span><span id="lastDay"></span></div></div>
+    </div>
+    <div id="gAno" class="gview" hidden>
+      <div class="yearnav"><button type="button" id="prevY" aria-label="Ano anterior">‹</button><b id="yLabel"></b><button type="button" id="nextY" aria-label="Próximo ano">›</button></div>
+      <div class="kpis">
+        <div class="kpi"><b>Total do ano</b><span id="yTotal" class="num"></span></div>
+        <div class="kpi"><b>Média mensal</b><span id="yMedia" class="num"></span></div>
+        <div class="kpi"><b>Mês mais caro</b><span id="yPico" class="num"></span></div>
+      </div>
+      <div class="card chart full"><h2>Gastos por mês</h2><p class="hint sub" id="yLegend"></p><div id="chMonths"></div></div>
+      <div class="card chart full"><h2>Sazonalidade por categoria</h2><p class="hint sub">Cor mais forte = mês em que a categoria mais gastou. Valores em negrito estão 50% ou mais acima da média mensal da categoria.</p><div id="chHeat" class="heatwrap"></div></div>
+      <div class="card chart"><h2>Picos do ano</h2><p class="hint sub">Meses em que uma categoria gastou bem acima do normal dela.</p><div id="chPicos"></div></div>
+      <div class="card chart"><h2>Ranking do ano por categoria</h2><div id="chYCat"></div></div>
+      <div class="card chart full"><h2>Forma de pagamento no ano</h2><div id="chYMet"></div></div>
+    </div>
     <div class="actions" style="margin-top:12px"><button class="btn primary" id="exportBtn">Exportar mês para Excel</button></div>
     <p class="hint" id="exportHint"></p>
   </section>
@@ -247,7 +314,7 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
       <p class="hint" style="margin:0">No Safari, toque em Compartilhar e depois em “Adicionar à Tela de Início”. Depois da primeira abertura com internet, o app abre e registra despesas mesmo sem conexão; tudo é enviado quando a internet voltar.</p>
     </div>
     <div class="actions" style="margin-top:12px"><button class="btn danger" id="logout" hidden>Sair desta conta</button></div>
-    <p class="hint">Versão do app: 5</p>
+    <p class="hint">Versão do app: 6</p>
   </section>
 </div>
 
