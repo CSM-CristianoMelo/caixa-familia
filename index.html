@@ -125,35 +125,57 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
 .login h1{margin:0;font-size:22px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(74px + env(safe-area-inset-bottom,0px));z-index:30;background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:12px;font-weight:700;font-size:14px;max-width:calc(100% - 32px)}
 
-/* ===== Modo PC (tela larga): formulário fixo à esquerda, abas no topo, extrato em tabela ===== */
+/* ===== Modo PC (tela ≥1000px): menu lateral, conteúdo em toda a largura, extrato em tabela, lançar em janela ===== */
+.side-brand,.lhead,.busca,#lancarBk,.wo{display:none}
 .tblwrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
 .tbl{width:100%;border-collapse:collapse;font-size:14px}
-.tbl th{text-align:left;font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+.tbl th{text-align:left;font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;padding:0;border-bottom:1px solid var(--line);white-space:nowrap;background:var(--surface);position:sticky;top:0}
+.tbl th button{all:unset;cursor:pointer;display:block;padding:11px 12px;width:100%;box-sizing:border-box}
+.tbl th button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.tbl th.r button{text-align:right}
 .tbl td{padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}
+.tbl tbody tr:nth-child(even) td{background:color-mix(in srgb,var(--surface-2) 35%,var(--surface))}
 .tbl tr.row{cursor:pointer}
 .tbl tr.row:hover td,.tbl tr.row:focus-visible td{background:var(--surface-2)}
 .tbl tr.row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .tbl .r{text-align:right;white-space:nowrap}
 .tbl .val{font-weight:800}
-.tbl tr.dayrow td{background:var(--bg);color:var(--muted);font-weight:700;font-size:12.5px;border-top:1px solid var(--line)}
-.tbl .desc{font-weight:600;max-width:260px}
+.tbl .desc{font-weight:600}
 .tbl .faint{color:var(--muted)}
+.tbl tfoot td{font-weight:800;border-top:2px solid var(--line);background:var(--surface)}
 @media (min-width:1000px){
-  .wrap{max-width:1240px;display:grid;grid-template-columns:380px minmax(0,1fr);column-gap:28px;align-items:start;padding-top:calc(72px + env(safe-area-inset-top,0px));padding-bottom:40px}
-  .top,.month,#banner{grid-column:1/-1}
-  #v-lancar{grid-column:1;grid-row:4;position:sticky;top:calc(72px + env(safe-area-inset-top,0px));max-height:calc(100vh - 88px);overflow:auto}
-  #v-extrato,#v-graficos,#v-ajustes{grid-column:2;grid-row:4}
-  nav.tabs{top:0;bottom:auto;border-top:0;border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top,0px);padding-bottom:0}
-  nav.tabs .in{max-width:1240px;display:flex;justify-content:center;gap:4px;padding:0 16px}
-  nav.tabs button{flex-direction:row;gap:8px;height:56px;padding:0 18px;font-size:14px;border-bottom:2px solid transparent}
-  nav.tabs button[aria-selected="true"]{border-bottom-color:var(--accent)}
-  nav.tabs button[data-tab="lancar"]{display:none}
-  #v-graficos{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:12px;align-items:start}
+  nav.tabs{top:0;bottom:0;right:auto;width:236px;border-top:0;border-right:1px solid var(--line);padding:calc(22px + env(safe-area-inset-top,0px)) 14px 20px}
+  nav.tabs .in{display:flex;flex-direction:column;gap:4px;max-width:none;margin:0}
+  .wo{display:inline}
+  .side-brand{display:block;font-weight:800;font-size:18px;letter-spacing:-.01em;padding:0 10px 20px}
+  nav.tabs button{flex-direction:row;justify-content:flex-start;gap:12px;height:44px;padding:0 12px;border-radius:10px;font-size:14.5px}
+  nav.tabs button:hover{background:var(--surface-2)}
+  nav.tabs button[aria-selected="true"]{background:var(--surface-2);color:var(--fg)}
+  nav.tabs button[data-tab="lancar"]{background:var(--accent);color:var(--accent-fg);height:48px;justify-content:center;margin-bottom:14px;font-size:15px}
+  nav.tabs button[data-tab="lancar"]:hover{filter:brightness(1.08)}
+  .wrap{max-width:none;margin:0 0 0 236px;padding:24px 32px 48px;position:relative}
+  .top{position:absolute;top:30px;right:32px}
+  .top .brand{display:none}
+  .month{justify-content:flex-start;gap:16px;margin-top:0}
+  .month .m{text-align:left;order:-1;margin-right:8px}
+  .month .m span{font-size:30px}
+  section.view{margin-top:18px}
+  .busca{display:block;width:min(360px,100%);height:38px;border-radius:10px;border:1px solid var(--line);background:var(--surface);padding:0 12px;font-size:14px;margin-left:auto}
+  #v-extrato .filters{align-items:center}
+  #lancarBk{display:block;position:fixed;inset:0;background:var(--scrim);z-index:25}
+  #lancarBk[hidden]{display:none}
+  #v-lancar{position:fixed;z-index:26;top:50%;left:50%;transform:translate(-50%,-50%);width:min(560px,calc(100vw - 48px));max-height:calc(100vh - 48px);overflow:auto;margin:0;background:var(--surface);border-radius:18px;padding:20px;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+  #v-lancar>.card{border:0;padding:0}
+  .lhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+  .lhead h2{margin:0;font-size:18px}
+  #v-graficos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px;align-items:start}
   #v-graficos>.kpis,#v-graficos>.full,#v-graficos>.actions,#v-graficos>.hint{grid-column:1/-1}
-  #v-ajustes{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:12px;align-items:start}
+  #v-graficos .actions{justify-content:flex-start}
+  #v-graficos .actions .btn{flex:0 0 auto}
+  #v-ajustes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px;align-items:start;max-width:1400px}
   #v-ajustes>*{grid-column:1/-1}
   #v-ajustes>.card:nth-of-type(3),#v-ajustes>.card:nth-of-type(4){grid-column:auto}
-  .toast{bottom:24px}
+  .toast{bottom:24px;margin-left:118px}
 }
 </style>
 </head>
@@ -170,13 +192,15 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
   </div>
   <div id="banner" class="banner" hidden></div>
 
-  <section class="view" id="v-lancar">
+  <div id="lancarBk" hidden></div>
+  <section class="view" id="v-lancar" role="dialog" aria-labelledby="lancarTitle">
+    <div class="lhead"><h2 id="lancarTitle">Nova despesa</h2><button class="x" id="lancarClose" type="button" aria-label="Fechar">×</button></div>
     <div class="card"><div id="quickForm"></div></div>
     <p class="hint">Preencha só o que der agora. Dá para completar depois no Extrato.</p>
   </section>
 
   <section class="view" id="v-extrato" hidden>
-    <div class="filters" id="filters"></div>
+    <div class="filters"><div class="filters" id="filters" style="margin:0"></div><input id="busca" class="busca" type="search" placeholder="Buscar descrição, local, categoria…" aria-label="Buscar"></div>
     <div id="list"></div>
   </section>
 
@@ -223,11 +247,13 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
       <p class="hint" style="margin:0">No Safari, toque em Compartilhar e depois em “Adicionar à Tela de Início”. Depois da primeira abertura com internet, o app abre e registra despesas mesmo sem conexão; tudo é enviado quando a internet voltar.</p>
     </div>
     <div class="actions" style="margin-top:12px"><button class="btn danger" id="logout" hidden>Sair desta conta</button></div>
+    <p class="hint">Versão do app: 5</p>
   </section>
 </div>
 
 <nav class="tabs" role="tablist"><div class="in">
-  <button role="tab" data-tab="lancar" aria-selected="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Lançar</button>
+  <div class="side-brand">Caixa da Família</div>
+  <button role="tab" data-tab="lancar" aria-selected="true" title="Atalho: tecla N"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg><span>Lançar<span class="wo"> despesa</span></span></button>
   <button role="tab" data-tab="extrato" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 6h14M5 12h14M5 18h9"/></svg><span id="tabExt">Extrato</span></button>
   <button role="tab" data-tab="graficos" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Gráficos</button>
   <button role="tab" data-tab="ajustes" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>Ajustes</button>
