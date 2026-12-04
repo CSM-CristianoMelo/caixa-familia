@@ -227,6 +227,23 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
   .mbars{height:240px}
   .mbar .vl{font-size:11.5px}
 }
+
+/* ===== Cores das formas de pagamento ===== */
+:root{--pg-rosa:#d6338a;--pg-azul:#1f63d6;--pg-vermelho:#d0281f;--pg-roxo:#7b2fd0;--pg-verde:#1d8a3e;--pg-laranja:#e0700f;--pg-amarelo:#c99a00;--pg-cinza:#6b7780}
+@media (prefers-color-scheme: dark){:root{--pg-rosa:#ff6fb5;--pg-azul:#6ea2ff;--pg-vermelho:#ff6a5e;--pg-roxo:#b48cf2;--pg-verde:#5fcf7f;--pg-laranja:#ffa14d;--pg-amarelo:#f0c63c;--pg-cinza:#a5b1b9}}
+[data-cor="rosa"]{--pg:var(--pg-rosa)} [data-cor="azul"]{--pg:var(--pg-azul)} [data-cor="vermelho"]{--pg:var(--pg-vermelho)} [data-cor="roxo"]{--pg:var(--pg-roxo)}
+[data-cor="verde"]{--pg:var(--pg-verde)} [data-cor="laranja"]{--pg:var(--pg-laranja)} [data-cor="amarelo"]{--pg:var(--pg-amarelo)} [data-cor="cinza"]{--pg:var(--pg-cinza)}
+.chip[data-cor]{border-color:var(--pg);background:color-mix(in srgb,var(--pg) 14%,var(--bg));color:color-mix(in srgb,var(--pg) 75%,var(--fg))}
+.chip[data-cor][aria-pressed="true"]{background:var(--pg);border-color:var(--pg);color:#fff}
+.tag[data-cor]{background:color-mix(in srgb,var(--pg) 16%,var(--surface));color:color-mix(in srgb,var(--pg) 80%,var(--fg))}
+.metrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--line)}
+.metrow .chip{cursor:default}
+.metrow .swatches{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+.metrow .sw{width:26px;height:26px;border-radius:50%;border:2px solid var(--surface);background:var(--pg);box-shadow:0 0 0 1px var(--line);padding:0}
+.metrow .sw.none{background:linear-gradient(135deg,var(--surface) 45%,var(--muted) 45%,var(--muted) 55%,var(--surface) 55%)}
+.metrow .sw[aria-checked="true"]{box-shadow:0 0 0 2px var(--fg)}
+.metrow .del{border:0;background:transparent;color:var(--muted);font-size:20px;line-height:1;padding:0 4px}
+#metEdit{display:block;margin-bottom:8px}
 </style>
 </head>
 <body>
@@ -305,6 +322,7 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
     </div>
     <div class="card" style="margin-top:12px">
       <span class="lbl">Formas de pagamento (cartões e caixa)</span>
+      <p class="hint" style="margin-top:0">Toque numa bolinha para escolher a cor de cada forma de pagamento.</p>
       <div class="listedit" id="metEdit"></div>
       <div class="addrow"><input id="metNew" placeholder="Ex.: Cartão Nubank"><button class="btn" id="metAdd">Adicionar</button></div>
     </div>
@@ -314,7 +332,7 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
       <p class="hint" style="margin:0">No Safari, toque em Compartilhar e depois em “Adicionar à Tela de Início”. Depois da primeira abertura com internet, o app abre e registra despesas mesmo sem conexão; tudo é enviado quando a internet voltar.</p>
     </div>
     <div class="actions" style="margin-top:12px"><button class="btn danger" id="logout" hidden>Sair desta conta</button></div>
-    <p class="hint">Versão do app: 6</p>
+    <p class="hint">Versão do app: 7</p>
   </section>
 </div>
 

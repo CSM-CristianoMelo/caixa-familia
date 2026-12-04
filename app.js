@@ -8,6 +8,16 @@ const HAS_SYNC = !!(API && KEY);
 const DEFAULT_CATS = ["Mercado","Restaurante/Lanche","Transporte","Combustível","Casa","Contas","Saúde/Farmácia","Educação","Lazer","Vestuário","Pets","Outros"];
 const DEFAULT_METS = ["Dinheiro (caixa)","Pix","Débito","Crédito"];
 const COLORS = ["--c1","--c2","--c3","--c4","--c5","--c6","--c7","--c8","--c9"];
+// Cores das formas de pagamento (chave -> rótulo e token CSS)
+const PAG_CORES = [["","Sem cor"],["rosa","Rosa"],["azul","Azul"],["vermelho","Vermelho"],["roxo","Roxo"],["verde","Verde"],["laranja","Laranja"],["amarelo","Amarelo"],["cinza","Cinza"]];
+const PAG_PADRAO = [["flash","rosa"],["banricard","azul"],["bradesco","vermelho"],["nubank","roxo"]];
+function corPag(nome){
+  if(!nome) return "";
+  const c = S.lists.cores || {};
+  if(Object.prototype.hasOwnProperty.call(c,nome)) return c[nome] || "";
+  const n = nome.toLowerCase(); const p = PAG_PADRAO.find(([k]) => n.includes(k)); return p ? p[1] : "";
+}
+function pintaPag(el,nome){ const c=corPag(nome); if(c) el.dataset.cor=c; else delete el.dataset.cor; }
 const BRL = new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"});
 
 const $ = id => document.getElementById(id);
@@ -25,7 +35,7 @@ const S = {
   month: today().slice(0,7),
   items: new Map((store.get("items",[])).map(d => [d.id,d])),
   dirty: new Set(store.get("dirty",[])),
-  lists: store.get("lists",{cats:DEFAULT_CATS,mets:DEFAULT_METS}),
+  lists: store.get("lists",{cats:DEFAULT_CATS,mets:DEFAULT_METS,cores:{}}),
   listsDirty: store.get("listsDirty",false),
   lastPull: store.get("lastPull",null),
   session: store.get("session",null),
@@ -95,6 +105,7 @@ function buildForm(host,opts){
     const all = [...list]; if(sel[key] && !all.includes(sel[key])) all.push(sel[key]);
     for(const name of all){
       const b = document.createElement("button"); b.type="button"; b.className="chip"; b.textContent=name;
+      if(key==="met") pintaPag(b,name);
       b.setAttribute("aria-pressed", String(sel[key]===name));
       b.onclick = () => { sel[key] = sel[key]===name ? null : name; [...box.children].forEach(c => c.setAttribute("aria-pressed", String(c.textContent===sel[key]))); };
       box.appendChild(b);
@@ -252,9 +263,9 @@ async function sync(){
       const cfg = (await rc.json())[0];
       if(cfg && cfg.valor && Array.isArray(cfg.valor.cats) && Array.isArray(cfg.valor.mets)){
         const novo = JSON.stringify(cfg.valor)!==JSON.stringify(S.lists);
-        S.lists = {cats:cfg.valor.cats, mets:cfg.valor.mets}; store.set("lists",S.lists);
-        if(novo){ renderLists(); quick.refreshChips(); }
-      }
+        S.lists = {cats:cfg.valor.cats, mets:cfg.valor.mets, cores:(cfg.valor.cores && typeof cfg.valor.cores==="object") ? cfg.valor.cores : {}, coresV1:!!cfg.valor.coresV1}; store.set("lists",S.lists);
+        if(!S.lists.coresV1){ migraPagamentos(); } else if(novo){ renderLists(); quick.refreshChips(); }
+      } else if(!cfg && !S.lists.coresV1){ migraPagamentos(); }
     }
     S.online = true; showBanner(""); if(S.tab==="ajustes") renderAccount();
   }catch(e){
@@ -371,7 +382,7 @@ function renderList(list,inc){
       const add=(txt,cls)=>{ const s=document.createElement("span"); if(cls) s.className=cls; s.textContent=txt; m.appendChild(s); };
       if(d.local && d.descricao) add(d.local);
       if(d.categoria) add(d.categoria,"tag");
-      if(d.metodo) add(d.metodo,"tag");
+      if(d.metodo){ add(d.metodo,"tag"); pintaPag(m.lastChild,d.metodo); }
       if(isIncomplete(d)) add("Completar","tag inc");
       if(S.dirty.has(d.id)) add("Não enviado","tag");
       if(d.autor) add("por "+d.autor);
@@ -400,7 +411,7 @@ function renderCharts(list,total){
   $("kTotal").textContent=money(total); $("kQtd").textContent=String(list.length); $("kMedia").textContent=money(Math.round(total/Math.max(1,elapsed)));
   const catColor = n => { const i=S.lists.cats.indexOf(n); return i<0 ? "--c9" : COLORS[i%(COLORS.length-1)]; };
   bars($("chCat"), groupBy(list,"categoria","Sem categoria"), total||1, n => n==="Sem categoria" ? "--c9" : catColor(n));
-  bars($("chMet"), groupBy(list,"metodo","Sem forma de pagamento"), total||1, (n,i) => n==="Sem forma de pagamento" ? "--c9" : COLORS[i%(COLORS.length-1)]);
+  bars($("chMet"), groupBy(list,"metodo","Sem forma de pagamento"), total||1, (n,i) => n==="Sem forma de pagamento" ? "--c9" : corPag(n) ? "--pg-"+corPag(n) : COLORS[i%(COLORS.length-1)]);
   const per = new Array(days).fill(0); list.forEach(d => { if(d.valor) per[Number(d.data.slice(8))-1]+=d.valor; });
   const mx = Math.max(1,...per); const box=$("chDays"); box.innerHTML="";
   per.forEach((v,i) => { const b=document.createElement("div"); b.style.height=(v/mx*100)+"%"; if(!v) b.className="zero"; b.title=(i+1)+": "+money(v); box.appendChild(b); });
@@ -502,7 +513,7 @@ function renderYear(){
   // rankings
   const catColor = n => { const i=S.lists.cats.indexOf(n); return i<0 ? "--c9" : COLORS[i%(COLORS.length-1)]; };
   bars($("chYCat"), cats.map(c=>[c.k,c.tot]), total||1, n => n==="Sem categoria" ? "--c9" : catColor(n));
-  bars($("chYMet"), groupBy(yearItems,"metodo","Sem forma de pagamento"), total||1, (n,i) => n==="Sem forma de pagamento" ? "--c9" : COLORS[i%(COLORS.length-1)]);
+  bars($("chYMet"), groupBy(yearItems,"metodo","Sem forma de pagamento"), total||1, (n,i) => n==="Sem forma de pagamento" ? "--c9" : corPag(n) ? "--pg-"+corPag(n) : COLORS[i%(COLORS.length-1)]);
   $("exportBtn").textContent="Exportar ano para Excel";
 }
 function setGView(v){
@@ -515,7 +526,8 @@ function setGView(v){
 document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>setGView(b.dataset.g));
 $("prevY").onclick=()=>{ S.year--; render(); }; $("nextY").onclick=()=>{ S.year++; render(); };
 function renderLists(){
-  [["catEdit","cats"],["metEdit","mets"]].forEach(([hid,key]) => {
+  renderMetEdit();
+  [["catEdit","cats"]].forEach(([hid,key]) => {
     const box=$(hid); box.innerHTML="";
     S.lists[key].forEach((name,i) => {
       const c=document.createElement("span"); c.className="chip"; const t=document.createElement("span"); t.textContent=name;
@@ -523,6 +535,32 @@ function renderLists(){
       x.onclick=()=>{ S.lists[key]=S.lists[key].filter((_,j)=>j!==i); saveLists(); };
       c.append(t,x); box.appendChild(c);
     });
+  });
+}
+// Uma vez só: garante os cartões da família na lista, já com as cores pedidas.
+function migraPagamentos(){
+  const nomes=[["Flash","flash"],["Banricard","banricard"],["Bradesco","bradesco"],["Nubank","nubank"]];
+  const mets=S.lists.mets.slice();
+  nomes.forEach(([nome,k]) => { if(!mets.some(m=>m.toLowerCase().includes(k))) mets.push(nome); });
+  S.lists = Object.assign({}, S.lists, {mets, coresV1:true, cores:Object.assign({}, S.lists.cores||{})});
+  saveLists();
+}
+function renderMetEdit(){
+  const box=$("metEdit"); box.innerHTML="";
+  S.lists.mets.forEach((name,i) => {
+    const row=document.createElement("div"); row.className="metrow";
+    const t=document.createElement("span"); t.className="chip"; t.textContent=name; pintaPag(t,name);
+    const sw=document.createElement("div"); sw.className="swatches"; sw.setAttribute("role","radiogroup"); sw.setAttribute("aria-label","Cor de "+name);
+    const atual=corPag(name);
+    PAG_CORES.forEach(([k,rot]) => {
+      const b=document.createElement("button"); b.type="button"; b.className="sw"; if(k) b.dataset.cor=k; else b.classList.add("none");
+      b.title=rot; b.setAttribute("aria-label",rot); b.setAttribute("role","radio"); b.setAttribute("aria-checked",String(atual===k));
+      b.onclick=()=>{ S.lists.cores=Object.assign({},S.lists.cores||{}); S.lists.cores[name]=k; saveLists(); };
+      sw.appendChild(b);
+    });
+    const x=document.createElement("button"); x.type="button"; x.className="del"; x.setAttribute("aria-label","Remover "+name); x.textContent="×";
+    x.onclick=()=>{ S.lists.mets=S.lists.mets.filter((_,j)=>j!==i); saveLists(); };
+    row.append(t,sw,x); box.appendChild(row);
   });
 }
 function saveLists(){ store.set("lists",S.lists); S.listsDirty=true; store.set("listsDirty",true); renderLists(); quick.refreshChips(); sync(); }
@@ -586,6 +624,7 @@ function renderTable(box,rows){
   th.appendChild(hr); t.appendChild(th);
   const tb=document.createElement("tbody");
   const td=(txt,cls)=>{ const c=document.createElement("td"); if(cls) c.className=cls; c.textContent=txt; return c; };
+  const tdPag=nome=>{ const c=document.createElement("td"); if(!nome){ c.className="faint"; c.textContent="—"; return c; } const s=document.createElement("span"); s.className="tag"; s.textContent=nome; pintaPag(s,nome); c.appendChild(s); return c; };
   for(const d of rows){
     const tr=document.createElement("tr"); tr.className="row"; tr.tabIndex=0;
     tr.onclick=()=>openSheet(d.id); tr.onkeydown=e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); openSheet(d.id); } };
@@ -593,7 +632,7 @@ function renderTable(box,rows){
     const sit=td(""); const tg=document.createElement("span");
     if(S.dirty.has(d.id)){ tg.className="tag"; tg.textContent="Não enviado"; } else if(isIncomplete(d)){ tg.className="tag inc"; tg.textContent="Completar"; } else { tg.className="faint"; tg.textContent="OK"; }
     sit.appendChild(tg);
-    tr.append(td(dd+"/"+m+"/"+y,"num"), td(d.descricao||"—","desc"+(d.descricao?"":" faint")), td(d.local||"—",d.local?"":"faint"), td(d.categoria||"—",d.categoria?"":"faint"), td(d.metodo||"—",d.metodo?"":"faint"), td(d.autor||"—","faint"), sit, td(d.valor!=null?money(d.valor):"—","r num val"));
+    tr.append(td(dd+"/"+m+"/"+y,"num"), td(d.descricao||"—","desc"+(d.descricao?"":" faint")), td(d.local||"—",d.local?"":"faint"), td(d.categoria||"—",d.categoria?"":"faint"), tdPag(d.metodo), td(d.autor||"—","faint"), sit, td(d.valor!=null?money(d.valor):"—","r num val"));
     tb.appendChild(tr);
   }
   t.appendChild(tb);
