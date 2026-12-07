@@ -1,7 +1,7 @@
 (function(){
 "use strict";
 /* ============ Configuração ============ */
-const APP_VERSION = 9; // ao publicar: aumente aqui, em version.json e VERSAO no sw.js
+const APP_VERSION = 10; // ao publicar: aumente aqui, em version.json e VERSAO no sw.js
 const CFG = window.CAIXA_CONFIG || {};
 const API = (CFG.supabaseUrl || "").replace(/\/+$/, "");
 const KEY = CFG.supabaseKey || "";
@@ -42,6 +42,8 @@ const S = {
   session: store.get("session",null),
   nome: store.get("nome",""),
   familia: store.get("familia",null), membro: true,
+  vistoAntes: store.get("vistoEm",null),
+  idsAntes: new Set((store.get("items",[])).map(d=>d.id)),
   online: null, syncing: false, tab: "lancar", filter: "todos", wide: false, lancando: false, busca: "", gview: "mes", year: null, sort: {k:"data", dir:-1}
 };
 function saveLocal(){ store.set("items",[...S.items.values()]); store.set("dirty",[...S.dirty]); store.set("lastPull",S.lastPull); }
@@ -77,7 +79,14 @@ function showBanner(msg){ const b=$("banner"); b.textContent=msg||""; b.hidden=!
 function autorPadrao(){ return S.nome || (S.session && S.session.user && S.session.user.email ? S.session.user.email.split("@")[0] : ""); }
 
 /* ============ Gravação local ============ */
+function meuEmail(){ return (S.session && S.session.user && S.session.user.email || "").toLowerCase(); }
+// Novidade = criada/alterada por outra pessoa depois da minha última visita.
+function novidade(d){
+  if(!S.vistoAntes || !d.alteradoPor || d.alteradoPor===meuEmail() || !(d.atualizadoServ>S.vistoAntes)) return null;
+  return S.idsAntes.has(d.id) ? "Alterado" : "Novo";
+}
 function putLocal(doc){
+  if(doc.alteradoPor) doc.alteradoPor = meuEmail();
   doc.atualizadoLocal = Date.now();
   S.items.set(doc.id, doc); S.dirty.add(doc.id); saveLocal(); render(); sync();
 }
@@ -217,7 +226,8 @@ const toRow = d => ({
 });
 const fromRow = r => ({
   id:r.id, data:r.data||today(), valor:r.valor_centavos==null?null:Number(r.valor_centavos), descricao:r.descricao||"", local:r.local||"",
-  categoria:r.categoria||"", metodo:r.metodo||"", autor:r.autor||"", criadoEm:Date.parse(r.criado_em)||0, excluido:!!r.excluido
+  categoria:r.categoria||"", metodo:r.metodo||"", autor:r.autor||"", criadoEm:Date.parse(r.criado_em)||0, excluido:!!r.excluido,
+  alteradoPor:(r.alterado_por||"").toLowerCase(), atualizadoServ:Date.parse(r.atualizado_em)||0
 });
 
 async function sync(){
@@ -272,6 +282,8 @@ async function sync(){
       } else if(!cfg && !S.lists.coresV1){ migraPagamentos(); }
     }
     S.online = true; showBanner(""); if(S.tab==="ajustes") renderAccount();
+    // guarda até onde este aparelho já viu; as marcas usam o valor de quando o app foi aberto (S.vistoAntes)
+    if(S.lastPull){ store.set("vistoEm", Date.parse(S.lastPull)); }
   }catch(e){
     S.online = false;
     if(e && e.code==="http"){
@@ -358,17 +370,20 @@ function render(){
   const list = items(); const total = list.reduce((s,d)=>s+(d.valor||0),0);
   $("mLabel").textContent = monthName(S.month); $("mTotal").textContent = money(total);
   const inc = list.filter(isIncomplete).length;
+  const nov = list.filter(novidade).length;
   $("tabExt").textContent = inc ? "Extrato ("+inc+")" : "Extrato";
+  const dot=$("novDot"); if(dot){ dot.hidden=!nov; dot.textContent=String(nov); dot.title=nov+(nov===1?" novidade":" novidades")+" de outras pessoas"; }
   if(S.tab==="extrato") renderList(list,inc);
   if(S.tab==="graficos"){ if(S.gview==="ano") renderYear(); else renderCharts(list,total); }
   renderSync();
 }
 function renderList(list,inc){
   const fb=$("filters"); fb.innerHTML="";
-  [["todos","Todos ("+list.length+")"],["inc","A completar ("+inc+")"]].forEach(([k,l]) => {
+  const nov=list.filter(novidade).length; if(!nov && S.filter==="nov") S.filter="todos";
+  [["todos","Todos ("+list.length+")"],["inc","A completar ("+inc+")"]].concat(nov?[["nov","Novidades ("+nov+")"]]:[]).forEach(([k,l]) => {
     const b=document.createElement("button"); b.className="chip"; b.textContent=l; b.setAttribute("aria-pressed",String(S.filter===k)); b.onclick=()=>{S.filter=k;render();}; fb.appendChild(b);
   });
-  let rows = S.filter==="inc" ? list.filter(isIncomplete) : list;
+  let rows = S.filter==="inc" ? list.filter(isIncomplete) : S.filter==="nov" ? list.filter(novidade) : list;
   if(S.wide && S.busca){ const q=S.busca.toLowerCase(); rows=rows.filter(d => [d.descricao,d.local,d.categoria,d.metodo,d.autor].some(x => (x||"").toLowerCase().includes(q))); }
   const box=$("list"); box.innerHTML="";
   if(!rows.length){ const e=document.createElement("div"); e.className="empty"; e.textContent = S.filter==="inc" ? "Tudo completo neste mês." : (S.wide && S.busca) ? "Nada encontrado para “"+S.busca+"”." : "Nenhuma despesa em "+monthName(S.month)+". "+(S.wide?"Clique em “Lançar despesa”, no menu à esquerda,":"Use a aba Lançar")+" para registrar a primeira."; box.appendChild(e); return; }
@@ -387,6 +402,7 @@ function renderList(list,inc){
       if(d.local && d.descricao) add(d.local);
       if(d.categoria) add(d.categoria,"tag");
       if(d.metodo){ add(d.metodo,"tag"); pintaPag(m.lastChild,d.metodo); }
+      const nv=novidade(d); if(nv){ add(nv,"tag novo"); }
       if(isIncomplete(d)) add("Completar","tag inc");
       if(S.dirty.has(d.id)) add("Não enviado","tag");
       if(d.autor) add("por "+d.autor);
@@ -651,7 +667,8 @@ function renderTable(box,rows){
     const sit=td(""); const tg=document.createElement("span");
     if(S.dirty.has(d.id)){ tg.className="tag"; tg.textContent="Não enviado"; } else if(isIncomplete(d)){ tg.className="tag inc"; tg.textContent="Completar"; } else { tg.className="faint"; tg.textContent="OK"; }
     sit.appendChild(tg);
-    tr.append(td(dd+"/"+m+"/"+y,"num"), td(d.descricao||"—","desc"+(d.descricao?"":" faint")), td(d.local||"—",d.local?"":"faint"), td(d.categoria||"—",d.categoria?"":"faint"), tdPag(d.metodo), td(d.autor||"—","faint"), sit, td(d.valor!=null?money(d.valor):"—","r num val"));
+    const dsc=td(d.descricao||"—","desc"+(d.descricao?"":" faint")); const nv=novidade(d); if(nv){ const s2=document.createElement("span"); s2.className="tag novo"; s2.style.marginLeft="6px"; s2.textContent=nv; dsc.appendChild(s2); }
+    tr.append(td(dd+"/"+m+"/"+y,"num"), dsc, td(d.local||"—",d.local?"":"faint"), td(d.categoria||"—",d.categoria?"":"faint"), tdPag(d.metodo), td(d.autor||"—","faint"), sit, td(d.valor!=null?money(d.valor):"—","r num val"));
     tb.appendChild(tr);
   }
   t.appendChild(tb);
@@ -727,6 +744,58 @@ $("exportBtn").onclick = async () => {
 };
 
 /* ============ Início ============ */
+/* ============ Histórico de alterações ============ */
+const NOMES_CAMPO={data:"Data",valor_centavos:"Valor",descricao:"Descrição",local:"Local",categoria:"Categoria",metodo:"Pagamento"};
+let logFim=null;
+function fmtCampo(k,v){
+  if(v==null||v==="") return "vazio";
+  if(k==="valor_centavos") return money(Number(v));
+  if(k==="data"){ const [y,m,d]=String(v).split("-"); return d+"/"+m+"/"+y; }
+  return String(v);
+}
+function nomeQuem(e){ if(!e) return "Alguém"; if(e===meuEmail()) return "Você"; return e.split("@")[0]; }
+async function carregarLog(mais){
+  const box=$("logList"), info=$("logInfo"), btn=$("logMais");
+  if(!mais){ box.innerHTML=""; logFim=null; }
+  info.textContent="Carregando…"; btn.hidden=true;
+  if(!HAS_SYNC || !S.session){ info.textContent="Entre na sua conta para ver o histórico."; return; }
+  try{
+    let q="/rest/v1/historico?select=*&order=quando.desc&limit=50"; if(logFim) q+="&quando=lt."+encodeURIComponent(logFim);
+    const rows=await (await api(q)).json();
+    info.textContent = (!rows.length && !mais) ? "Nenhuma alteração registrada ainda. O histórico começa a partir de agora." : "";
+    let diaAnt=box.dataset.dia||"";
+    for(const h of rows){
+      const dt=new Date(h.quando); const dia=dt.toLocaleDateString("pt-BR",{weekday:"short",day:"2-digit",month:"short",year:"numeric"});
+      if(dia!==diaAnt){ const hd=document.createElement("h3"); hd.className="logday"; hd.textContent=dia; box.appendChild(hd); diaAnt=dia; }
+      const it=document.createElement("div"); it.className="logitem";
+      const d=h.depois||{}, a=h.antes||{};
+      const top=document.createElement("div"); top.className="logtop";
+      const hr=document.createElement("span"); hr.className="num faint"; hr.textContent=dt.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
+      const who=document.createElement("b"); who.textContent=nomeQuem(h.quem);
+      const ac=document.createElement("span"); ac.className="tag "+({criou:"novo",excluiu:"inc"}[h.acao]||""); ac.textContent=h.acao;
+      const oq=document.createElement("span"); oq.className="logwhat"; oq.textContent=(d.descricao||d.local||d.categoria||"sem descrição")+(d.valor_centavos!=null?" · "+money(Number(d.valor_centavos)):"");
+      top.append(hr,who,ac,oq); it.appendChild(top);
+      if(h.acao==="alterou"){
+        const ul=document.createElement("ul"); ul.className="logdiff";
+        Object.keys(NOMES_CAMPO).forEach(k=>{ if(JSON.stringify(a[k]??null)!==JSON.stringify(d[k]??null)){ const li=document.createElement("li"); li.textContent=NOMES_CAMPO[k]+": "+fmtCampo(k,a[k])+" → "+fmtCampo(k,d[k]); ul.appendChild(li); } });
+        if(ul.children.length) it.appendChild(ul);
+      }
+      if(h.despesa_id && S.items.has(h.despesa_id) && h.acao!=="excluiu"){ it.classList.add("click"); it.tabIndex=0; it.onclick=()=>{ closeLog(); openSheet(h.despesa_id); }; }
+      box.appendChild(it);
+    }
+    box.dataset.dia=diaAnt;
+    if(rows.length===50){ logFim=rows[rows.length-1].quando; btn.hidden=false; }
+  }catch(e){
+    if(e && e.code==="http" && (e.status===404 || e.status===400)) info.textContent="O histórico ainda não foi ativado no banco. Rode o arquivo historico.sql no Supabase (o Claude mandou os passos).";
+    else info.textContent="Sem internet. O histórico precisa de conexão.";
+  }
+}
+function openLog(){ $("logSheet").hidden=false; $("logList").dataset.dia=""; carregarLog(false); }
+function closeLog(){ $("logSheet").hidden=true; }
+$("logBtn").onclick=openLog; $("logClose").onclick=closeLog; $("logMais").onclick=()=>carregarLog(true);
+$("logSheet").addEventListener("click",e=>{ if(e.target.id==="logSheet") closeLog(); });
+document.addEventListener("keydown",e=>{ if(e.key==="Escape" && !$("logSheet").hidden) closeLog(); });
+
 /* ============ Atualização do app ============ */
 let swReg=null, recarregando=false;
 async function versaoPublicada(){
@@ -766,7 +835,13 @@ if("serviceWorker" in navigator){
   let tinhaControle = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener("controllerchange", () => { if(tinhaControle) avisarAtualizacao(); tinhaControle=true; });
 }else{ verificarAtualizacao(false); }
-document.addEventListener("visibilitychange", () => { if(!document.hidden) verificarAtualizacao(false); });
+let escondidoEm=0;
+document.addEventListener("visibilitychange", () => {
+  if(document.hidden){ escondidoEm=Date.now(); return; }
+  verificarAtualizacao(false);
+  // voltou depois de 30 min: conta como nova visita para as marcas de novidade
+  if(escondidoEm && Date.now()-escondidoEm > 30*60*1000){ S.vistoAntes=store.get("vistoEm",null); S.idsAntes=new Set(S.items.keys()); render(); }
+});
 setInterval(() => { if(!document.hidden) verificarAtualizacao(false); }, 30*60*1000);
 $("updBtn").onclick=()=>verificarAtualizacao(true);
 $("appVer").textContent=String(APP_VERSION);

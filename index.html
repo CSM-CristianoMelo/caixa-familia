@@ -250,6 +250,21 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
 .mv:disabled{opacity:.3;cursor:default}
 #catEdit{margin-bottom:8px}
 #metEdit .metrow .swatches{flex-basis:100%;margin-left:0}
+
+/* ===== Novidades e histórico ===== */
+:root{--novo:#1f63d6;--novo-soft:#dfe9fb}
+@media (prefers-color-scheme: dark){:root{--novo:#6ea2ff;--novo-soft:#1b2c4a}}
+.tag.novo{background:var(--novo-soft);color:var(--novo)}
+nav.tabs button{position:relative}
+.novdot{position:absolute;top:6px;left:calc(50% + 8px);min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--novo);color:#fff;font-size:11px;font-weight:800;line-height:18px;text-align:center}
+@media (min-width:1000px){ .novdot{position:static;margin-left:auto} }
+.logday{font-size:13px;color:var(--muted);margin:14px 0 6px}
+.logitem{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:6px;background:var(--surface)}
+.logitem.click{cursor:pointer} .logitem.click:hover{background:var(--surface-2)}
+.logtop{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;font-size:14px}
+.logwhat{min-width:0;overflow-wrap:anywhere}
+.logdiff{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--muted)}
+.faint{color:var(--muted)}
 </style>
 </head>
 <body>
@@ -341,6 +356,11 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
     </div>
     <div class="actions" style="margin-top:12px"><button class="btn danger" id="logout" hidden>Sair desta conta</button></div>
     <div class="card" style="margin-top:12px">
+      <span class="lbl">Histórico</span>
+      <p class="hint" style="margin-top:0">Quem criou, alterou ou excluiu cada despesa, e quando.</p>
+      <div class="actions"><button class="btn" id="logBtn" type="button">Ver histórico de alterações</button></div>
+    </div>
+    <div class="card" style="margin-top:12px">
       <span class="lbl">Atualização</span>
       <p class="hint" style="margin-top:0">Versão do app: <b id="appVer"></b>. O app se atualiza sozinho quando abre com internet.</p>
       <div class="actions"><button class="btn" id="updBtn" type="button">Verificar atualização</button></div>
@@ -352,11 +372,17 @@ nav.tabs button[aria-selected="true"]{color:var(--accent)}
 <nav class="tabs" role="tablist"><div class="in">
   <div class="side-brand">Caixa da Família</div>
   <button role="tab" data-tab="lancar" aria-selected="true" title="Atalho: tecla N"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg><span>Lançar<span class="wo"> despesa</span></span></button>
-  <button role="tab" data-tab="extrato" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 6h14M5 12h14M5 18h9"/></svg><span id="tabExt">Extrato</span></button>
+  <button role="tab" data-tab="extrato" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 6h14M5 12h14M5 18h9"/></svg><span id="tabExt">Extrato</span><span id="novDot" class="novdot" hidden></span></button>
   <button role="tab" data-tab="graficos" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Gráficos</button>
   <button role="tab" data-tab="ajustes" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>Ajustes</button>
 </div></nav>
 
+<div id="logSheet" class="sheet" hidden><div class="panel" role="dialog" aria-modal="true" aria-labelledby="logTitle">
+  <div class="head"><h2 id="logTitle">Histórico de alterações</h2><button class="x" id="logClose" aria-label="Fechar">×</button></div>
+  <p class="hint" id="logInfo" aria-live="polite"></p>
+  <div id="logList"></div>
+  <div class="actions"><button class="btn" id="logMais" type="button" hidden>Carregar mais</button></div>
+</div></div>
 <div id="sheet" class="sheet" hidden><div class="panel" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
   <div class="head"><h2 id="sheetTitle">Editar despesa</h2><button class="x" id="sheetClose" aria-label="Fechar">×</button></div>
   <div id="editForm"></div>
