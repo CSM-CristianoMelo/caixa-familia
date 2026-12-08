@@ -1,7 +1,7 @@
 (function(){
 "use strict";
 /* ============ Configuração ============ */
-const APP_VERSION = 12; // ao publicar: aumente aqui, em version.json e VERSAO no sw.js
+const APP_VERSION = 13; // ao publicar: aumente aqui, em version.json e VERSAO no sw.js
 const CFG = window.CAIXA_CONFIG || {};
 const API = (CFG.supabaseUrl || "").replace(/\/+$/, "");
 const KEY = CFG.supabaseKey || "";
@@ -483,9 +483,15 @@ function renderCharts(list,total){
   bars($("chMet"), groupBy(list,"metodo","Sem forma de pagamento"), total||1, (n,i) => n==="Sem forma de pagamento" ? "--c9" : corPag(n) ? "--pg-"+corPag(n) : COLORS[i%(COLORS.length-1)], n=>openDetail(n+" · "+mn, list.filter(d=>d.valor!=null && doGrupo("metodo","Sem forma de pagamento")(d,n))));
   const per = new Array(days).fill(0); list.forEach(d => { if(d.valor) per[Number(d.data.slice(8))-1]+=d.valor; });
   const mx = Math.max(1,...per); const box=$("chDays"); box.innerHTML="";
-  per.forEach((v,i) => { const b=document.createElement("div"); b.style.height=(v/mx*100)+"%"; if(!v) b.className="zero"; b.title=(i+1)+": "+money(v); box.appendChild(b);
-    if(v){ const dia=S.month+"-"+pad(i+1); clicavel(b,()=>openDetail("Dia "+pad(i+1)+"/"+S.month.slice(5)+"/"+S.month.slice(0,4), list.filter(d=>d.data===dia)),"Ver despesas do dia "+(i+1)); } });
-  $("lastDay").textContent=String(days);
+  const SEM=["D","S","T","Q","Q","S","S"], SEMN=["domingo","segunda","terça","quarta","quinta","sexta","sábado"];
+  const [yy,mm]=S.month.split("-").map(Number); const wd=i=>new Date(yy,mm-1,i+1).getDay();
+  const bw=$("chDaysW"), bn=$("chDaysN"); bw.innerHTML=""; bn.innerHTML=""; let fds=0, sem=0;
+  per.forEach((v,i)=>{ const w=wd(i), f=w===0||w===6; if(f) fds+=v; else sem+=v;
+    const a=document.createElement("span"); a.textContent=SEM[w]; if(f) a.className="fds"; bw.appendChild(a);
+    const n=document.createElement("span"); n.textContent=String(i+1); if(w!==0) n.className="h"; bn.appendChild(n); });
+  $("chDaysFds").textContent = total ? "Fins de semana: "+money(fds)+" ("+Math.round(fds/total*100)+"%) · Dias de semana: "+money(sem)+" ("+Math.round(sem/total*100)+"%)" : "";
+  per.forEach((v,i) => { const b=document.createElement("div"); b.style.height=(v/mx*100)+"%"; const w=wd(i); b.className=!v?"zero":(w===0||w===6)?"fds":""; b.title=SEMN[w]+", "+(i+1)+": "+money(v); box.appendChild(b);
+    if(v){ const dia=S.month+"-"+pad(i+1); clicavel(b,()=>openDetail("Dia "+pad(i+1)+"/"+S.month.slice(5)+"/"+S.month.slice(0,4)+" ("+SEMN[w]+")", list.filter(d=>d.data===dia)),"Ver despesas do dia "+(i+1)); } });
   renderCompare(list);
 }
 /* ---------- Comparação com a média ---------- */

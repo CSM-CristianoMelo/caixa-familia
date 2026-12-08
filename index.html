@@ -98,7 +98,14 @@ section.view{margin-top:14px}
 .days{display:flex;align-items:flex-end;gap:2px;height:90px;border-bottom:1px solid var(--line)}
 .days div{flex:1;background:var(--accent);border-radius:3px 3px 0 0;min-height:1px;opacity:.85}
 .days div.zero{background:var(--surface-2)}
-.daysx{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:4px}
+.days div.fds{background:var(--c2)}
+.daysw{display:flex;gap:2px;margin-top:4px;font-size:10.5px;color:var(--muted);text-align:center;line-height:1.2}
+.daysw span{flex:1;min-width:0;overflow:hidden}
+.daysw span.fds{color:var(--c2);font-weight:800}
+.daysw.nums{margin-top:1px;font-size:10px}
+.daysw.nums span{overflow:visible;white-space:nowrap}
+.daysw.nums span.h{visibility:hidden}
+@media (min-width:600px){ .daysw.nums span.h{visibility:visible} .daysw{font-size:11.5px} }
 
 .listedit{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 .listedit .chip{display:inline-flex;align-items:center;gap:6px;cursor:default}
@@ -386,7 +393,7 @@ nav.tabs button{position:relative}
     <div class="card chart"><h2>Por categoria</h2><div id="chCat"></div></div>
     <div class="card chart"><h2>Por forma de pagamento</h2><div id="chMet"></div></div>
     <div class="card chart full"><h2>Comparado com a média dos últimos 12 meses</h2><p class="hint sub">Quanto cada categoria gastou neste mês contra o normal dela.</p><div id="chCmp"></div></div>
-    <div class="card chart full"><h2>Por dia</h2><div class="days" id="chDays"></div><div class="daysx"><span>1</span><span id="lastDay"></span></div></div>
+    <div class="card chart full"><h2>Por dia</h2><p class="hint sub"><span class="legend"><i style="background:var(--accent)"></i>Dia de semana</span><span class="legend"><i style="background:var(--c2)"></i>Sábado e domingo</span></p><div class="days" id="chDays"></div><div class="daysw" id="chDaysW" aria-hidden="true"></div><div class="daysw nums" id="chDaysN" aria-hidden="true"></div><p class="hint" id="chDaysFds" style="margin:8px 0 0"></p></div>
     </div>
     <div id="gAno" class="gview" hidden>
       <div class="yearnav"><button type="button" id="prevY" aria-label="Ano anterior">‹</button><b id="yLabel"></b><button type="button" id="nextY" aria-label="Próximo ano">›</button></div>
