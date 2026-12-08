@@ -1,7 +1,7 @@
 (function(){
 "use strict";
 /* ============ Configuração ============ */
-const APP_VERSION = 11; // ao publicar: aumente aqui, em version.json e VERSAO no sw.js
+const APP_VERSION = 12; // ao publicar: aumente aqui, em version.json e VERSAO no sw.js
 const CFG = window.CAIXA_CONFIG || {};
 const API = (CFG.supabaseUrl || "").replace(/\/+$/, "");
 const KEY = CFG.supabaseKey || "";
@@ -44,6 +44,10 @@ const S = {
   familia: store.get("familia",null), membro: true,
   vistoAntes: store.get("vistoEm",null),
   idsAntes: new Set((store.get("items",[])).map(d=>d.id)),
+  contas: new Map((store.get("contas",[])).map(c => [c.id,c])),
+  saldos: new Map((store.get("saldos",[])).map(x => [x.id,x])),
+  dirtyC: new Set(store.get("dirtyC",[])), dirtyS: new Set(store.get("dirtyS",[])),
+  lastPullC: store.get("lastPullC",null), lastPullS: store.get("lastPullS",null), saldosErro: "", lembreteAdiado: false,
   online: null, syncing: false, tab: "lancar", filter: "todos", wide: false, lancando: false, busca: "", fCat: "", fMet: "", gview: "mes", year: null, sort: {k:"data", dir:-1}
 };
 function saveLocal(){ store.set("items",[...S.items.values()]); store.set("dirty",[...S.dirty]); store.set("lastPull",S.lastPull); }
@@ -52,6 +56,7 @@ function saveLocal(){ store.set("items",[...S.items.values()]); store.set("dirty
 function centsFrom(str){
   if(str==null) return null; let s = String(str).trim().replace(/[R$\s]/g,""); if(!s) return null;
   if(s.includes(",")) s = s.replace(/\./g,"").replace(",",".");
+  else if(/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g,""); // 1.250 = mil duzentos e cinquenta
   else if((s.match(/\./g)||[]).length>1) s = s.replace(/\./g,"");
   const n = Number(s); if(!isFinite(n) || n<0) return null; return Math.round(n*100);
 }
@@ -271,13 +276,14 @@ async function sync(){
       if(rows.length<1000) break;
     }
     saveLocal();
+    await syncSaldos();
     if(!S.listsDirty){
       const rc = await api("/rest/v1/config?select=valor&id=eq.listas");
       const cfg = (await rc.json())[0];
       if(S.listsDirty){ /* mudou durante o envio: manda de novo na próxima sincronização */ setTimeout(sync,500); }
       else if(cfg && cfg.valor && Array.isArray(cfg.valor.cats) && Array.isArray(cfg.valor.mets)){
         const novo = JSON.stringify(cfg.valor)!==JSON.stringify(S.lists);
-        S.lists = {cats:cfg.valor.cats, mets:cfg.valor.mets, cores:(cfg.valor.cores && typeof cfg.valor.cores==="object") ? cfg.valor.cores : {}, coresV1:!!cfg.valor.coresV1}; store.set("lists",S.lists);
+        S.lists = Object.assign({}, cfg.valor, {cats:cfg.valor.cats, mets:cfg.valor.mets, cores:(cfg.valor.cores && typeof cfg.valor.cores==="object") ? cfg.valor.cores : {}, coresV1:!!cfg.valor.coresV1}); store.set("lists",S.lists);
         if(!S.lists.coresV1){ migraPagamentos(); } else if(novo){ renderLists(); quick.refreshChips(); }
       } else if(!cfg && !S.lists.coresV1){ migraPagamentos(); }
     }
@@ -350,8 +356,8 @@ $("loginForm").addEventListener("submit", async e => {
   b.onclick = () => {
     if(!armed){ armed=true; b.classList.add("armed"); b.textContent = S.dirty.size ? "Há "+S.dirty.size+" não enviados. Sair mesmo assim?" : "Confirmar saída"; t=setTimeout(()=>{armed=false;b.classList.remove("armed");b.textContent="Sair desta conta";},4000); return; }
     clearTimeout(t);
-    ["items","dirty","lastPull","listsDirty","cred","familia"].forEach(store.del);
-    S.items=new Map(); S.dirty=new Set(); S.lastPull=null; S.familia=null; S.membro=true;
+    ["items","dirty","lastPull","listsDirty","cred","familia","contas","saldos","dirtyC","dirtyS","lastPullC","lastPullS"].forEach(store.del);
+    S.items=new Map(); S.dirty=new Set(); S.lastPull=null; S.contas=new Map(); S.saldos=new Map(); S.dirtyC=new Set(); S.dirtyS=new Set(); S.lastPullC=null; S.lastPullS=null; S.familia=null; S.membro=true;
     endSession(""); render(); armed=false; b.classList.remove("armed"); b.textContent="Sair desta conta";
   };
 })();
@@ -359,7 +365,7 @@ $("loginForm").addEventListener("submit", async e => {
 /* ============ Telas ============ */
 function renderSync(){
   const p=$("sync"), t=$("syncTxt"); p.className="pill";
-  const n = S.dirty.size;
+  const n = S.dirty.size + S.dirtyC.size + S.dirtyS.size;
   if(!HAS_SYNC){ p.classList.add("wait"); t.textContent="Só neste aparelho"; return; }
   if(S.syncing){ t.textContent = "Sincronizando…"; return; }
   if(n){ p.classList.add("wait"); t.textContent = n+" aguardando envio"; return; }
@@ -374,7 +380,9 @@ function render(){
   $("tabExt").textContent = inc ? "Extrato ("+inc+")" : "Extrato";
   const dot=$("novDot"); if(dot){ dot.hidden=!nov; dot.textContent=String(nov); dot.title=nov+(nov===1?" novidade":" novidades")+" de outras pessoas"; }
   if(S.tab==="extrato") renderList(list,inc);
-  if(S.tab==="graficos"){ if(S.gview==="ano") renderYear(); else renderCharts(list,total); }
+  if(S.tab==="graficos"){ if(S.gview==="ano") renderYear(); else if(S.gview==="saldos") renderSaldoCharts(); else renderCharts(list,total); }
+  if(S.tab==="saldos") renderSaldos();
+  renderLembrete();
   renderSync();
 }
 function renderList(list,inc){
@@ -582,8 +590,9 @@ function renderYear(){
 }
 function setGView(v){
   S.gview=v; document.querySelectorAll(".seg button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.g===v)));
-  $("gMes").hidden = v!=="mes"; $("gAno").hidden = v!=="ano";
-  $("exportBtn").textContent = v==="ano" ? "Exportar ano para Excel" : "Exportar mês para Excel";
+  $("gMes").hidden = v!=="mes"; $("gAno").hidden = v!=="ano"; $("gSaldos").hidden = v!=="saldos";
+  document.querySelector(".month").hidden = v==="saldos";
+  $("exportBtn").textContent = v==="ano" ? "Exportar ano para Excel" : v==="saldos" ? "Exportar saldos para Excel" : "Exportar mês para Excel";
   if(v==="ano") S.year=Number(S.month.slice(0,4));
   render();
 }
@@ -603,6 +612,7 @@ function moveBtns(key,i,name){
 }
 function renderLists(){
   renderMetEdit();
+  $("diasSaldo").value=diasLembrete();
   [["catEdit","cats"]].forEach(([hid,key]) => {
     const box=$(hid); box.innerHTML="";
     S.lists[key].forEach((name,i) => {
@@ -720,6 +730,299 @@ function renderTable(box,rows){
   fr.append(l, td(money(rows.reduce((s,d)=>s+(d.valor||0),0)),"r num")); tf.appendChild(fr); t.appendChild(tf);
   w.appendChild(t); box.appendChild(w);
 }
+/* ============ Saldos das contas e investimentos ============ */
+const CONTAS_PADRAO = [["c-nubank-cris-turbo","Nubank Cris - Caixinha turbo"],["c-nubank-cris-reserva","Nubank Cris - Reserva"],["c-nubank-kel-turbo","Nubank Kel - Caixinha turbo"],["c-nubank-kel-reserva","Nubank Kel - Reserva"],["c-nubank-kel-airbnb","Nubank Kel - Airbnb"]];
+function saveSaldosLocal(){ store.set("contas",[...S.contas.values()]); store.set("saldos",[...S.saldos.values()]); store.set("dirtyC",[...S.dirtyC]); store.set("dirtyS",[...S.dirtyS]); store.set("lastPullC",S.lastPullC); store.set("lastPullS",S.lastPullS); }
+const diasLembrete = () => { const n=Number(S.lists.diasSaldo); return n>=1 ? Math.round(n) : 15; };
+const diaNum = s => { const [y,m,d]=s.split("-").map(Number); return Math.round(Date.UTC(y,m-1,d)/864e5); };
+const diasDesde = s => diaNum(today())-diaNum(s);
+const dataCurta = s => { const [y,m,d]=s.split("-"); return d+"/"+m+"/"+y; };
+const haDias = n => n<=0 ? "hoje" : n===1 ? "ontem" : "há "+n+" dias";
+function todasContas(){ return [...S.contas.values()].sort((a,b)=>(a.ordem||0)-(b.ordem||0) || a.nome.localeCompare(b.nome)); }
+function contasAtivas(){ return todasContas().filter(c=>c.ativo!==false); }
+function corConta(id){ const i=todasContas().findIndex(c=>c.id===id); return i<0||i>=COLORS.length-1 ? "--c9" : COLORS[i]; }
+function histConta(id){ return [...S.saldos.values()].filter(x=>!x.excluido && x.contaId===id).sort((a,b)=>a.data.localeCompare(b.data)||(a.criadoEm||0)-(b.criadoEm||0)); }
+function ultimoSaldo(id){ const h=histConta(id); return h.length ? h[h.length-1] : null; }
+function atrasadas(){ const n=diasLembrete(); return contasAtivas().filter(c=>{ const u=ultimoSaldo(c.id); return !u || diasDesde(u.data)>=n; }); }
+function putConta(c){ c.atualizadoLocal=Date.now(); S.contas.set(c.id,c); S.dirtyC.add(c.id); saveSaldosLocal(); }
+function registraSaldo(contaId,data,valor){
+  const ex=[...S.saldos.values()].find(x=>!x.excluido && x.contaId===contaId && x.data===data);
+  const doc = ex ? Object.assign({},ex,{valor}) : {id:newId(), contaId, data, valor, autor:autorPadrao(), criadoEm:Date.now(), excluido:false};
+  doc.atualizadoLocal=Date.now(); S.saldos.set(doc.id,doc); S.dirtyS.add(doc.id);
+}
+function semeiaContas(){ if(S.contas.size) return; CONTAS_PADRAO.forEach(([id,nome],i)=>putConta({id,nome,ordem:i+1,ativo:true})); }
+
+const contaToRow = c => ({id:c.id, nome:c.nome||"", ordem:c.ordem||0, ativo:c.ativo!==false});
+const contaFromRow = r => ({id:r.id, nome:r.nome||"", ordem:Number(r.ordem)||0, ativo:r.ativo!==false});
+const saldoToRow = x => ({id:x.id, conta_id:x.contaId, data:x.data, valor_centavos:x.valor, autor:x.autor||"", criado_em:new Date(x.criadoEm||Date.now()).toISOString(), excluido:!!x.excluido});
+const saldoFromRow = r => ({id:r.id, contaId:r.conta_id, data:r.data, valor:Number(r.valor_centavos)||0, autor:r.autor||"", criadoEm:Date.parse(r.criado_em)||0, excluido:!!r.excluido});
+async function syncTabela(tabela,mapa,sujos,toRow,fromRow,pullKey){
+  const ids=[...sujos];
+  for(let i=0;i<ids.length;i+=200){
+    const chunk=ids.slice(i,i+200).map(id=>mapa.get(id)).filter(Boolean); const marks=chunk.map(d=>d.atualizadoLocal);
+    if(chunk.length) await api("/rest/v1/"+tabela+"?on_conflict=id",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify(chunk.map(toRow))});
+    chunk.forEach((d,k)=>{ const cur=mapa.get(d.id); if(!cur || cur.atualizadoLocal===marks[k]) sujos.delete(d.id); });
+  }
+  let desde = S[pullKey] ? new Date(Date.parse(S[pullKey])-5*60*1000).toISOString() : "1970-01-01T00:00:00Z";
+  for(let guard=0; guard<50; guard++){
+    const rows=await (await api("/rest/v1/"+tabela+"?select=*&atualizado_em=gt."+encodeURIComponent(desde)+"&order=atualizado_em.asc&limit=1000")).json();
+    for(const row of rows){ if(!sujos.has(row.id)) mapa.set(row.id, fromRow(row)); }
+    if(rows.length){ desde=rows[rows.length-1].atualizado_em; if(!S[pullKey] || Date.parse(desde)>Date.parse(S[pullKey])) S[pullKey]=desde; }
+    if(rows.length<1000) break;
+  }
+}
+async function syncSaldos(){
+  try{
+    await syncTabela("contas",S.contas,S.dirtyC,contaToRow,contaFromRow,"lastPullC");
+    if(!S.contas.size){ semeiaContas(); await syncTabela("contas",S.contas,S.dirtyC,contaToRow,contaFromRow,"lastPullC"); }
+    await syncTabela("saldos",S.saldos,S.dirtyS,saldoToRow,saldoFromRow,"lastPullS");
+    S.saldosErro="";
+  }catch(e){
+    if(e && e.code==="http" && (e.status===404 || e.status===400)){ semeiaContas(); }
+    if(e && e.code==="http" && (e.status===404 || e.status===400)) S.saldosErro="Os saldos ainda não estão ativados no banco: falta rodar o arquivo saldos.sql no Supabase. Enquanto isso, o que você registrar fica guardado neste aparelho.";
+    else if(e && e.code==="http") S.saldosErro="Erro ao sincronizar os saldos ("+e.status+"). Ficam guardados neste aparelho.";
+    else throw e;
+  }finally{ saveSaldosLocal(); }
+}
+
+/* ---------- Aba Saldos ---------- */
+function totalAtual(){ return contasAtivas().reduce((s,c)=>{ const u=ultimoSaldo(c.id); return s+(u?u.valor:0); },0); }
+function renderSaldos(){
+  const ativas=contasAtivas(), atr=new Set(atrasadas().map(c=>c.id)), n=diasLembrete();
+  $("salErro").hidden=!S.saldosErro; $("salErro").textContent=S.saldosErro;
+  $("salTotal").textContent=money(totalAtual());
+  let ult=null; ativas.forEach(c=>{ const u=ultimoSaldo(c.id); if(u && (!ult || u.data>ult)) ult=u.data; });
+  $("salUlt").textContent = ult ? "Última atualização: "+dataCurta(ult)+" ("+haDias(diasDesde(ult))+")" : "Nenhum saldo registrado ainda.";
+  const av=$("salAviso");
+  av.hidden=!atr.size;
+  av.textContent = atr.size ? (atr.size===1?"1 conta está":atr.size+" contas estão")+" sem atualizar há "+n+" dias ou mais. O lembrete pode ser mudado em Ajustes." : "";
+  const box=$("contasList"); box.innerHTML="";
+  if(!ativas.length){ const e=document.createElement("div"); e.className="empty"; e.textContent="Nenhuma conta ativa. Adicione uma abaixo."; box.appendChild(e); }
+  for(const c of ativas){
+    const h=histConta(c.id), u=h[h.length-1], ant=h[h.length-2];
+    const it=document.createElement("button"); it.type="button"; it.className="item conta"; it.onclick=()=>openConta(c.id);
+    it.style.setProperty("--cc","var("+corConta(c.id)+")");
+    const t=document.createElement("span"); t.className="d"; t.textContent=c.nome||"Sem nome";
+    const v=document.createElement("span"); v.className="v num"; v.textContent=u?money(u.valor):"—";
+    const m=document.createElement("span"); m.className="meta";
+    const add=(txt,cls)=>{ const x=document.createElement("span"); if(cls) x.className=cls; x.textContent=txt; m.appendChild(x); return x; };
+    if(u){ add("Atualizado em "+dataCurta(u.data)+" · "+haDias(diasDesde(u.data))); if(ant){ const d=u.valor-ant.valor; if(d) add((d>0?"+":"−")+money(Math.abs(d)),"tag "+(d>0?"sobe":"desce")); } }
+    else add("Ainda sem saldo");
+    if(atr.has(c.id)) add("Atualizar","tag inc");
+    if([...S.dirtyS].some(id=>{ const x=S.saldos.get(id); return x && x.contaId===c.id; })) add("Não enviado","tag");
+    it.append(t,v,m); box.appendChild(it);
+  }
+  const arq=todasContas().filter(c=>c.ativo===false); const ab=$("arqBox"); ab.hidden=!arq.length;
+  $("arqSum").textContent="Contas arquivadas ("+arq.length+")";
+  const al=$("arqList"); al.innerHTML="";
+  arq.forEach(c=>{ const r=document.createElement("div"); r.className="metrow"; const t=document.createElement("span"); t.textContent=c.nome; t.style.flex="1";
+    const b=document.createElement("button"); b.type="button"; b.className="btn"; b.style.height="36px"; b.textContent="Reativar";
+    b.onclick=()=>{ putConta(Object.assign({},c,{ativo:true})); toast("Conta reativada"); render(); sync(); };
+    r.append(t,b); al.appendChild(r); });
+}
+function renderLembrete(){
+  const b=$("salBanner"); const atr=atrasadas();
+  const mostra = atr.length && !S.lembreteAdiado && S.tab!=="saldos" && S.membro && !(S.tab==="graficos" && S.gview==="saldos");
+  const dot=$("salDot"); dot.hidden=!atr.length; dot.textContent=String(atr.length); dot.title=atr.length+(atr.length===1?" conta para atualizar":" contas para atualizar");
+  if(!mostra){ b.hidden=true; return; }
+  b.hidden=false; b.innerHTML="";
+  const tx=document.createElement("span"); tx.textContent="Hora de conferir os saldos: "+(atr.length===1?"1 conta está":atr.length+" contas estão")+" sem atualizar há "+diasLembrete()+" dias ou mais. ";
+  const ok=document.createElement("button"); ok.type="button"; ok.className="btn"; ok.textContent="Atualizar agora"; ok.onclick=()=>{ selectTab("saldos"); openBulk(); };
+  const dp=document.createElement("button"); dp.type="button"; dp.className="btn"; dp.textContent="Depois"; dp.onclick=()=>{ S.lembreteAdiado=true; renderLembrete(); };
+  const g=document.createElement("span"); g.className="bacts"; g.append(ok,dp);
+  b.append(tx,g);
+}
+// Janela "Atualizar saldos": todas as contas de uma vez, preenche só as que quiser.
+function openBulk(){
+  $("bulkData").value=today(); $("bulkErr").hidden=true;
+  const box=$("bulkList"); box.innerHTML="";
+  contasAtivas().forEach((c,i)=>{
+    const u=ultimoSaldo(c.id);
+    const r=document.createElement("div"); r.className="bulkrow";
+    const l=document.createElement("label"); l.htmlFor="bk"+i; const b=document.createElement("b"); b.textContent=c.nome; const s=document.createElement("span"); s.className="hint num";
+    s.textContent = u ? "Último: "+money(u.valor)+" em "+dataCurta(u.data) : "Ainda sem saldo"; l.append(b,s);
+    const inp=document.createElement("input"); inp.id="bk"+i; inp.dataset.conta=c.id; inp.inputMode="decimal"; inp.placeholder= u ? centsToInput(u.valor) : "0,00"; inp.autocomplete="off"; inp.enterKeyHint="next";
+    const w=document.createElement("div"); w.className="vbox"; const rs=document.createElement("span"); rs.textContent="R$"; w.append(rs,inp);
+    r.append(l,w); box.appendChild(r);
+  });
+  $("saldoSheet").hidden=false;
+  const f=box.querySelector("input"); if(f && S.wide) f.focus();
+}
+function closeBulk(){ $("saldoSheet").hidden=true; }
+$("bulkForm").addEventListener("submit", e => {
+  e.preventDefault(); const err=$("bulkErr"); err.hidden=true;
+  const data=$("bulkData").value||today(); if(data>today()){ err.textContent="A data não pode ser no futuro."; err.hidden=false; return; }
+  const ins=[...$("bulkList").querySelectorAll("input")]; const novos=[];
+  for(const inp of ins){ const raw=inp.value.trim(); if(!raw) continue; const v=centsFrom(raw); if(v==null){ err.textContent="Valor inválido em “"+(S.contas.get(inp.dataset.conta)||{}).nome+"”. Use números, por exemplo 1.250,00."; err.hidden=false; inp.focus(); return; } novos.push([inp.dataset.conta,v]); }
+  if(!novos.length){ err.textContent="Preencha o saldo de pelo menos uma conta. As que ficarem em branco não mudam."; err.hidden=false; return; }
+  novos.forEach(([id,v])=>registraSaldo(id,data,v)); saveSaldosLocal();
+  closeBulk(); toast(novos.length===1?"1 saldo atualizado":novos.length+" saldos atualizados"); render(); sync();
+});
+$("bulkClose").onclick=closeBulk; $("saldoSheet").addEventListener("click",e=>{ if(e.target.id==="saldoSheet") closeBulk(); });
+$("bulkBtn").onclick=openBulk;
+
+// Janela de uma conta: novo saldo, histórico, renomear, arquivar.
+let contaAberta=null;
+function openConta(id){ contaAberta=id; $("cValor").value=""; $("cData").value=today(); $("cErr").hidden=true; renderConta(); $("contaSheet").hidden=false; if(S.wide) $("cValor").focus(); }
+function closeConta(){ $("contaSheet").hidden=true; contaAberta=null; }
+function renderConta(){
+  const c=S.contas.get(contaAberta); if(!c) return;
+  $("cTitle").textContent=c.nome||"Conta"; $("cNome").value=c.nome||"";
+  const h=histConta(c.id); const u=h[h.length-1];
+  $("cValor").placeholder = u ? centsToInput(u.valor) : "0,00";
+  $("cUlt").textContent = u ? "Saldo atual: "+money(u.valor)+" · atualizado em "+dataCurta(u.data)+" ("+haDias(diasDesde(u.data))+")" : "Ainda sem saldo registrado.";
+  const box=$("cHist"); box.innerHTML="";
+  if(!h.length){ const e=document.createElement("p"); e.className="hint"; e.textContent="O histórico aparece aqui a cada atualização."; box.appendChild(e); }
+  h.slice().reverse().forEach((x,i,arr)=>{
+    const prev=arr[i+1]; const r=document.createElement("div"); r.className="hrow";
+    const d=document.createElement("span"); d.className="num"; d.textContent=dataCurta(x.data);
+    const v=document.createElement("b"); v.className="num"; v.textContent=money(x.valor);
+    const df=document.createElement("span"); df.className="num faint";
+    if(prev){ const k=x.valor-prev.valor; df.textContent = k ? (k>0?"+":"−")+money(Math.abs(k)) : "sem mudança"; }
+    const del=document.createElement("button"); del.type="button"; del.className="del"; del.textContent="×"; del.setAttribute("aria-label","Apagar saldo de "+dataCurta(x.data));
+    let armed=false, t; del.onclick=()=>{ if(!armed){ armed=true; del.textContent="Apagar?"; del.classList.add("armed"); t=setTimeout(()=>{armed=false;del.textContent="×";del.classList.remove("armed");},3000); return; }
+      clearTimeout(t); const doc=Object.assign({},x,{excluido:true,atualizadoLocal:Date.now()}); S.saldos.set(doc.id,doc); S.dirtyS.add(doc.id); saveSaldosLocal(); renderConta(); render(); sync(); toast("Saldo apagado"); };
+    r.append(d,v,df,del); box.appendChild(r);
+  });
+}
+$("cForm").addEventListener("submit", e => {
+  e.preventDefault(); const err=$("cErr"); err.hidden=true;
+  const v=centsFrom($("cValor").value); const data=$("cData").value||today();
+  if(v==null){ err.textContent=$("cValor").value.trim() ? "Valor inválido. Use números, por exemplo 1.250,00." : "Digite o saldo atual da conta."; err.hidden=false; return; }
+  if(data>today()){ err.textContent="A data não pode ser no futuro."; err.hidden=false; return; }
+  registraSaldo(contaAberta,data,v); saveSaldosLocal(); $("cValor").value=""; renderConta(); render(); sync(); toast("Saldo salvo: "+money(v));
+});
+$("cRenomear").onclick=()=>{ const c=S.contas.get(contaAberta); const n=$("cNome").value.trim(); if(!c||!n||n===c.nome) return; putConta(Object.assign({},c,{nome:n})); renderConta(); render(); sync(); toast("Nome alterado"); };
+(function(){
+  const b=$("cArquivar"); let armed=false, t;
+  b.onclick=()=>{
+    if(!armed){ armed=true; b.classList.add("armed"); b.textContent="Confirmar: arquivar"; t=setTimeout(()=>{armed=false;b.classList.remove("armed");b.textContent="Arquivar conta";},3500); return; }
+    clearTimeout(t); armed=false; b.classList.remove("armed"); b.textContent="Arquivar conta";
+    const c=S.contas.get(contaAberta); if(!c) return;
+    const u=ultimoSaldo(c.id); if(u && u.valor!==0) registraSaldo(c.id,today(),0);
+    putConta(Object.assign({},c,{ativo:false})); saveSaldosLocal(); closeConta(); render(); sync(); toast("Conta arquivada");
+  };
+})();
+$("cClose").onclick=closeConta; $("contaSheet").addEventListener("click",e=>{ if(e.target.id==="contaSheet") closeConta(); });
+document.addEventListener("keydown",e=>{ if(e.key!=="Escape") return; if(!$("contaSheet").hidden) closeConta(); else if(!$("saldoSheet").hidden) closeBulk(); });
+function addConta(){
+  const n=$("contaNew").value.trim(); if(!n) return;
+  if(todasContas().some(c=>c.nome.toLowerCase()===n.toLowerCase() && c.ativo!==false)){ toast("Essa conta já existe"); return; }
+  const ordem=todasContas().reduce((m,c)=>Math.max(m,c.ordem||0),0)+1;
+  const id="c-"+newId(); putConta({id,nome:n,ordem,ativo:true}); $("contaNew").value=""; render(); sync(); openConta(id);
+}
+$("contaAdd").onclick=addConta; $("contaNew").addEventListener("keydown",e=>{ if(e.key==="Enter") addConta(); });
+$("diasSaldo").addEventListener("change",()=>{ const n=Math.round(Number($("diasSaldo").value)); if(!(n>=1 && n<=365)){ toast("Use de 1 a 365 dias"); $("diasSaldo").value=diasLembrete(); return; } S.lists=Object.assign({},S.lists,{diasSaldo:n}); saveLists(); render(); toast("Lembrete: a cada "+n+" dias"); });
+
+/* ---------- Gráficos dos saldos ---------- */
+// Série no tempo: em cada data com atualização, vale o último saldo conhecido de cada conta.
+function serieSaldos(){
+  const contas=todasContas(); const hs=new Map(contas.map(c=>[c.id,histConta(c.id)]));
+  const datas=[...new Set([...S.saldos.values()].filter(x=>!x.excluido && S.contas.has(x.contaId)).map(x=>x.data))].sort();
+  if(datas.length && datas[datas.length-1]<today()) datas.push(today());
+  const porConta=new Map(contas.map(c=>[c.id,[]])); const total=[];
+  datas.forEach(d=>{ let t=0, algum=false;
+    contas.forEach(c=>{ const h=hs.get(c.id); let v=null; for(const x of h){ if(x.data<=d) v=x.valor; else break; }
+      if(v!=null){ porConta.get(c.id).push([d,v,h.some(x=>x.data===d)]); t+=v; algum=true; } });
+    if(algum) total.push([d,t,true]); });
+  return {datas,contas,porConta,total};
+}
+const reaisCurto = c => { const r=c/100, f=x=>(Math.round(x*10)/10).toString().replace(".",","); if(Math.abs(r)>=1e6) return "R$ "+f(r/1e6)+" mi"; if(Math.abs(r)>=1e3) return "R$ "+f(r/1e3)+" mil"; return "R$ "+Math.round(r); };
+const mesAno = s => { const [y,m]=s.split("-"); return MES_CURTO[Number(m)-1]+"/"+y.slice(2); };
+function valorEm(pts,d){ let v=null; for(const p of pts){ if(p[0]<=d) v=p[1]; else break; } return v; }
+const SVGNS="http://www.w3.org/2000/svg";
+function sv(tag,attrs,parent){ const e=document.createElementNS(SVGNS,tag); for(const k in attrs) e.setAttribute(k,attrs[k]); if(parent) parent.appendChild(e); return e; }
+// Gráfico de linhas com eixo de tempo, grade discreta e dica ao passar o dedo/mouse.
+function lineChart(host,series,opts){
+  host.innerHTML=""; host.classList.add("lchart");
+  const all=series.flatMap(s=>s.pts); if(!all.length) return;
+  const W=Math.max(280,host.clientWidth||600), H=opts.h||(S.wide?260:200), L=72, R=12, T=12, B=26;
+  const d0=diaNum(all.reduce((m,p)=>p[0]<m?p[0]:m,all[0][0])), d1=Math.max(d0+1,diaNum(all.reduce((m,p)=>p[0]>m?p[0]:m,all[0][0])));
+  let vmax=Math.max(1,...all.map(p=>p[1])), vmin=Math.min(0,...all.map(p=>p[1]));
+  const passo=(()=>{ const raw=(vmax-vmin)/4; const p=Math.pow(10,Math.floor(Math.log10(raw))); return [1,2,2.5,5,10].map(k=>k*p).find(k=>k>=raw); })();
+  vmax=Math.ceil(vmax/passo)*passo; vmin=Math.floor(vmin/passo)*passo;
+  const x=d=>L+(diaNum(d)-d0)/(d1-d0)*(W-L-R), y=v=>T+(1-(v-vmin)/(vmax-vmin))*(H-T-B);
+  const svg=sv("svg",{viewBox:"0 0 "+W+" "+H,width:W,height:H,role:"img","aria-label":opts.label||"Gráfico"},host);
+  for(let v=vmin; v<=vmax+1; v+=passo){ sv("line",{x1:L,x2:W-R,y1:y(v),y2:y(v),class:"grid"},svg); const t=sv("text",{x:L-6,y:y(v)+4,"text-anchor":"end",class:"ax"},svg); t.textContent=reaisCurto(v); }
+  // rótulos de data: início, fim e até 3 no meio
+  const nx=W<500?3:5; const used=[];
+  for(let i=0;i<nx;i++){ const dn=Math.round(d0+(d1-d0)*i/(nx-1)); const dt=new Date(dn*864e5); const s=dt.getUTCFullYear()+"-"+pad(dt.getUTCMonth()+1)+"-"+pad(dt.getUTCDate());
+    const lab=(d1-d0)<70 ? s.slice(8)+"/"+s.slice(5,7) : mesAno(s); if(used.includes(lab)) continue; used.push(lab);
+    const t=sv("text",{x:x(s),y:H-6,"text-anchor":i===0?"start":i===nx-1?"end":"middle",class:"ax"},svg); t.textContent=lab; }
+  series.forEach(s=>{
+    if(!s.pts.length) return;
+    // degraus: o saldo fica igual até a próxima atualização
+    let dd=""; s.pts.forEach((p,i)=>{ const X=x(p[0]),Y=y(p[1]); dd += i ? " L"+X+" "+y(s.pts[i-1][1])+" L"+X+" "+Y : "M"+X+" "+Y; });
+    sv("path",{d:dd,class:"ln",style:"stroke:var("+s.cor+")"},svg);
+    if(s.pts.length<=80) s.pts.forEach(p=>{ if(p[2]) sv("circle",{cx:x(p[0]),cy:y(p[1]),r:3.5,class:"pt",style:"fill:var("+s.cor+")"},svg); });
+  });
+  // dica
+  const datas=[...new Set(all.map(p=>p[0]))].sort();
+  const cross=sv("line",{y1:T,y2:H-B,class:"cross",visibility:"hidden"},svg);
+  const tip=document.createElement("div"); tip.className="tip"; tip.hidden=true; host.appendChild(tip);
+  const mostra=cx=>{
+    const r=svg.getBoundingClientRect(); const px=(cx-r.left)*W/r.width;
+    let best=datas[0]; datas.forEach(d=>{ if(Math.abs(x(d)-px)<Math.abs(x(best)-px)) best=d; });
+    cross.setAttribute("x1",x(best)); cross.setAttribute("x2",x(best)); cross.setAttribute("visibility","visible");
+    tip.innerHTML=""; const h=document.createElement("b"); h.textContent=dataCurta(best)+(best===today()?" (hoje)":""); tip.appendChild(h);
+    series.map(s=>({s,v:valorEm(s.pts,best)})).filter(o=>o.v!=null).sort((a,b)=>b.v-a.v).forEach(o=>{ const l=document.createElement("div"); const i=document.createElement("i"); i.style.background="var("+o.s.cor+")"; const n=document.createElement("span"); n.textContent=o.s.nome; const v=document.createElement("span"); v.className="num"; v.textContent=money(o.v); l.append(i,n,v); tip.appendChild(l); });
+    tip.hidden=false; const xp=x(best)/W*r.width; tip.style.left=Math.min(Math.max(0,xp-tip.offsetWidth/2),r.width-tip.offsetWidth)+"px";
+  };
+  const esconde=()=>{ tip.hidden=true; cross.setAttribute("visibility","hidden"); };
+  svg.addEventListener("pointermove",e=>mostra(e.clientX)); svg.addEventListener("pointerdown",e=>mostra(e.clientX)); svg.addEventListener("pointerleave",esconde);
+}
+function renderSaldoCharts(){
+  const {contas,porConta,total}=serieSaldos();
+  const atual=totalAtual(); $("sTotal").textContent=money(atual);
+  const delta=(dias,el)=>{ const dt=new Date(); dt.setDate(dt.getDate()-dias); const ref=valorEm(total,ymd(dt)); if(ref==null){ el.textContent="—"; el.className="num"; return; } const k=atual-ref; el.textContent=(k>0?"+":k<0?"−":"")+money(Math.abs(k)); el.className="num "+(k>0?"sobe":k<0?"desce":""); };
+  delta(30,$("s30")); delta(365,$("s365"));
+  const vazio=!total.length; $("sVazio").hidden=!vazio; $("sCharts").hidden=vazio;
+  if(vazio) return;
+  const poucos=total.filter(p=>p[2]).length<2;
+  $("sPoucos").hidden=!poucos;
+  lineChart($("chSTotal"),[{nome:"Total",cor:"--accent",pts:total}],{label:"Total das contas ao longo do tempo"});
+  const ser=contas.filter(c=>porConta.get(c.id).length).map(c=>({nome:c.nome+(c.ativo===false?" (arquivada)":""),cor:corConta(c.id),pts:porConta.get(c.id),id:c.id}));
+  lineChart($("chSContas"),ser,{label:"Saldo de cada conta ao longo do tempo"});
+  const lg=$("sLegend"); lg.innerHTML=""; ser.forEach(s=>{ const x=document.createElement("span"); x.className="legend"; const i=document.createElement("i"); i.style.background="var("+s.cor+")"; x.append(i,document.createTextNode(s.nome)); lg.appendChild(x); });
+  // composição atual
+  const ativas=contasAtivas().map(c=>{ const u=ultimoSaldo(c.id); return [c.nome,u?u.valor:0,c.id]; }).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]);
+  const idPorNome=new Map(ativas.map(a=>[a[0],a[2]]));
+  bars($("chSComp"),ativas.map(a=>[a[0],a[1]]),atual||1,n=>corConta(idPorNome.get(n)),n=>openConta(idPorNome.get(n)));
+  const grupos=new Map(); ativas.forEach(([n,v])=>{ const g=n.includes(" - ")?n.split(" - ")[0].trim():n; grupos.set(g,(grupos.get(g)||0)+v); });
+  bars($("chSGrupo"),[...grupos.entries()].sort((a,b)=>b[1]-a[1]),atual||1,(n,i)=>COLORS[i%(COLORS.length-1)]);
+  // tabela de variação
+  const tb=$("chSVar"); tb.innerHTML="";
+  const t=document.createElement("table"); t.className="tbl vtab"; const hr=document.createElement("tr");
+  ["Conta","Saldo atual","Desde a anterior","Em 12 meses"].forEach((h,i)=>{ const th=document.createElement("th"); th.textContent=h; th.style.padding="10px 12px"; if(i) th.className="r"; hr.appendChild(th); });
+  const th=document.createElement("thead"); th.appendChild(hr); t.appendChild(th); const body=document.createElement("tbody");
+  const um=new Date(); um.setFullYear(um.getFullYear()-1); const umAno=ymd(um);
+  const cel=(txt,cls)=>{ const c=document.createElement("td"); c.className=cls||""; c.textContent=txt; return c; };
+  const dif=k=> k==null ? cel("—","r faint") : cel((k>0?"+":k<0?"−":"")+money(Math.abs(k)),"r num "+(k>0?"sobe":k<0?"desce":"faint"));
+  contasAtivas().forEach(c=>{ const h=histConta(c.id); const u=h[h.length-1], a=h[h.length-2]; const ref=valorEm(porConta.get(c.id),umAno);
+    const tr=document.createElement("tr"); tr.className="row"; tr.tabIndex=0; tr.onclick=()=>openConta(c.id); tr.onkeydown=e=>{ if(e.key==="Enter"){ openConta(c.id); } };
+    const nm=cel(c.nome); nm.style.fontWeight="600";
+    tr.append(nm, cel(u?money(u.valor):"—","r num val"), dif(u&&a?u.valor-a.valor:null), dif(u&&ref!=null?u.valor-ref:null)); body.appendChild(tr); });
+  t.appendChild(body); const w=document.createElement("div"); w.className="tblwrap"; w.appendChild(t); tb.appendChild(w);
+}
+let rsz; window.addEventListener("resize",()=>{ clearTimeout(rsz); rsz=setTimeout(()=>{ if(S.tab==="graficos" && S.gview==="saldos") renderSaldoCharts(); },150); });
+async function exportSaldos(){
+  const hint=$("exportHint");
+  try{ await loadXLSX(); }catch(e){ hint.textContent="Não foi possível carregar o gerador de Excel. Abra o app uma vez com internet e tente de novo."; return; }
+  const contas=todasContas(); const nome=id=>(S.contas.get(id)||{}).nome||"?";
+  const lin=[["Data","Conta","Saldo (R$)","Registrado por"]];
+  [...S.saldos.values()].filter(x=>!x.excluido && S.contas.has(x.contaId)).sort((a,b)=>a.data.localeCompare(b.data)||nome(a.contaId).localeCompare(nome(b.contaId)))
+    .forEach(x=>lin.push([dataCurta(x.data),nome(x.contaId),x.valor/100,x.autor||""]));
+  const ws=XLSX.utils.aoa_to_sheet(lin); ws["!cols"]=[{wch:11},{wch:34},{wch:14},{wch:16}];
+  for(let r=1;r<lin.length;r++){ const c=ws[XLSX.utils.encode_cell({r,c:2})]; if(c) c.z='"R$" #,##0.00'; }
+  const {datas,porConta,total}=serieSaldos();
+  const ev=[["Data",...contas.map(c=>c.nome+(c.ativo===false?" (arquivada)":"")),"Total"]];
+  datas.forEach(d=>{ ev.push([dataCurta(d),...contas.map(c=>{ const v=valorEm(porConta.get(c.id),d); return v==null?null:v/100; }),(valorEm(total,d)||0)/100]); });
+  const ws2=XLSX.utils.aoa_to_sheet(ev); ws2["!cols"]=[{wch:11},...contas.map(()=>({wch:18})),{wch:14}];
+  Object.keys(ws2).forEach(a=>{ if(a[0]==="!") return; const c=ws2[a]; if(c.t==="n") c.z='"R$" #,##0.00'; });
+  const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws2,"Evolução"); XLSX.utils.book_append_sheet(wb,ws,"Registros");
+  XLSX.writeFile(wb,"saldos-"+today()+".xlsx"); toast("Planilha gerada");
+}
+if(!HAS_SYNC) semeiaContas();
 function openLancar(){
   if(!S.wide){ selectTab("lancar"); return; }
   S.lancando=true; $("lancarBk").hidden=false; $("v-lancar").hidden=false; quick.focus();
@@ -737,9 +1040,10 @@ function selectTab(tab){
   if(S.wide && tab==="lancar"){ if(S.tab==="lancar"){ tab="extrato"; } else { tab=S.tab; openLancar(); } }
   S.tab=tab;
   document.querySelectorAll("nav.tabs button").forEach(x=>x.setAttribute("aria-selected",String(x.dataset.tab===tab)));
-  ["lancar","extrato","graficos","ajustes"].forEach(t => $("v-"+t).hidden = S.wide && t==="lancar" ? !S.lancando : t!==tab);
+  ["lancar","extrato","saldos","graficos","ajustes"].forEach(t => $("v-"+t).hidden = S.wide && t==="lancar" ? !S.lancando : t!==tab);
   if(S.wide) document.querySelector('nav.tabs button[data-tab="lancar"]').setAttribute("aria-selected","false");
   if(tab==="ajustes") renderAccount();
+  document.querySelector(".month").hidden = tab==="saldos" || (tab==="graficos" && S.gview==="saldos");
   render();
 }
 document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => { selectTab(b.dataset.tab); window.scrollTo(0,0); });
@@ -758,6 +1062,7 @@ function loadXLSX(){
 $("exportBtn").onclick = async () => {
   const hint=$("exportHint"); hint.textContent="";
   try{ await loadXLSX(); }catch(e){ hint.textContent="Não foi possível carregar o gerador de Excel. Abra o app uma vez com internet e tente de novo."; return; }
+  if(S.tab==="graficos" && S.gview==="saldos"){ exportSaldos(); return; }
   const anual = S.tab==="graficos" && S.gview==="ano"; const Y=String(S.year||S.month.slice(0,4));
   const list = anual ? [...S.items.values()].filter(d=>!d.excluido&&d.data&&d.data.slice(0,4)===Y).sort((a,b)=>a.data.localeCompare(b.data)||(a.criadoEm||0)-(b.criadoEm||0)) : items().slice().reverse();
   const rows = [["Data","Valor (R$)","Descrição","Local","Categoria","Forma de pagamento","Lançado por","Situação"]];
@@ -852,7 +1157,7 @@ async function versaoPublicada(){
 }
 function podeRecarregarSozinho(){
   const vazio = !$("qvalor").value && !$("qdesc").value && !$("qlocal").value;
-  return vazio && $("sheet").hidden && !S.lancando && document.activeElement===document.body;
+  return vazio && $("sheet").hidden && $("saldoSheet").hidden && $("contaSheet").hidden && !S.lancando && document.activeElement===document.body;
 }
 function aplicarAtualizacao(){
   if(recarregando) return; recarregando=true;
