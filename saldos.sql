@@ -1,5 +1,5 @@
 -- ===== Saldos das contas e investimentos (versão 12) =====
--- Já aplicado no banco pelo Claude; fica aqui como registro.
+-- Rode uma vez no Supabase: SQL Editor → New query → cole tudo → Run. Pode rodar de novo sem problema.
 create table if not exists public.contas (
   id text primary key,
   nome text not null default '',
