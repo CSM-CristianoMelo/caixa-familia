@@ -265,6 +265,21 @@ nav.tabs button{position:relative}
 .logwhat{min-width:0;overflow-wrap:anywhere}
 .logdiff{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--muted)}
 .faint{color:var(--muted)}
+
+/* ===== Detalhamento e filtros ===== */
+.pick{cursor:pointer;border-radius:8px}
+.bar.pick:hover .n,.bar.pick:focus-visible .n{color:var(--accent);text-decoration:underline}
+.bar.pick{padding:2px 4px;margin-left:-4px;margin-right:-4px}
+.bar.pick:hover{background:var(--surface-2)}
+.days div.pick:hover,.mbar.pick:hover .cur{filter:brightness(1.15)}
+.heat td.pick:hover{outline:2px solid var(--fg);outline-offset:-2px}
+.pico.pick:hover{background:var(--surface-2)}
+.fsel{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.fsel select{flex:1 1 160px;min-width:0;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--fg);padding:0 10px;font:inherit;font-size:14px}
+.fsel select.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);font-weight:700}
+@media (min-width:1000px){ .fsel select{flex:0 1 240px} }
+#detList .item{margin-bottom:6px}
+.sheet:not([hidden]) ~ .toast{z-index:31}
 </style>
 </head>
 <body>
@@ -290,6 +305,8 @@ nav.tabs button{position:relative}
 
   <section class="view" id="v-extrato" hidden>
     <div class="filters"><div class="filters" id="filters" style="margin:0"></div><input id="busca" class="busca" type="search" placeholder="Buscar descrição, local, categoria…" aria-label="Buscar"></div>
+    <div class="fsel"><select id="fCat" data-k="categoria" aria-label="Filtrar por categoria"></select><select id="fMet" data-k="metodo" aria-label="Filtrar por forma de pagamento"></select><button type="button" class="chip" id="fLimpar" hidden>Limpar filtros</button></div>
+    <p class="hint" id="fSum" hidden></p>
     <div id="list"></div>
   </section>
 
@@ -377,6 +394,11 @@ nav.tabs button{position:relative}
   <button role="tab" data-tab="ajustes" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>Ajustes</button>
 </div></nav>
 
+<div id="detSheet" class="sheet" hidden><div class="panel" role="dialog" aria-modal="true" aria-labelledby="detTitle">
+  <div class="head"><h2 id="detTitle">Detalhamento</h2><button class="x" id="detClose" aria-label="Fechar">×</button></div>
+  <p class="hint num" id="detSum" style="margin-top:0"></p>
+  <div id="detList"></div>
+</div></div>
 <div id="logSheet" class="sheet" hidden><div class="panel" role="dialog" aria-modal="true" aria-labelledby="logTitle">
   <div class="head"><h2 id="logTitle">Histórico de alterações</h2><button class="x" id="logClose" aria-label="Fechar">×</button></div>
   <p class="hint" id="logInfo" aria-live="polite"></p>
